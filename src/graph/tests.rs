@@ -2217,6 +2217,94 @@ fn complex_003() -> TestResult {
 }
 
 #[test]
+fn complex_004() -> TestResult {
+    // Short-lived pull requests reuse columns between two ongoing feature branches.
+    let dir = tempfile::tempdir()?;
+    let repo_path = dir.path();
+    let git = &GitRepository::new(repo_path);
+    let mut date = date(2024, 1, 1);
+    let mut next_date = || {
+        let result = date.to_string();
+        date = date.checked_add(1.day()).unwrap();
+        result
+    };
+
+    git.init();
+    git.commit("Initial commit", &next_date());
+
+    for branch in ["feature-a", "feature-b"] {
+        git.checkout("master");
+        git.checkout_b(branch);
+        git.commit(&format!("Start {branch}"), &next_date());
+    }
+
+    git.checkout("master");
+    git.commit("Update main", &next_date());
+
+    for round in 1..=3 {
+        let topic = format!("topic-{round}");
+        git.checkout("master");
+        git.checkout_b(&topic);
+        git.commit(&format!("Start topic {round}"), &next_date());
+
+        git.checkout("feature-a");
+        git.commit(&format!("Feature a work {round}"), &next_date());
+
+        git.checkout(&topic);
+        git.commit(&format!("Finish topic {round}"), &next_date());
+        git.checkout("master");
+        git.merge(&[&topic], &next_date());
+        git.branch_d(&topic);
+
+        // Feature b pauses for a round, then resumes after more work has landed.
+        if round != 2 {
+            git.checkout("feature-b");
+            git.commit(&format!("Feature b work {round}"), &next_date());
+        }
+    }
+
+    git.log();
+
+    let mut options = Vec::new();
+    for (name, sort) in [
+        ("chrono", git::SortCommit::Chronological),
+        ("topo", git::SortCommit::Topological),
+    ] {
+        options.push(GenerateGraphOption::new(
+            format!("complex_004_{name}"),
+            sort,
+            graph::GraphStyle::Rounded,
+        ));
+        options.push(
+            GenerateGraphOption::new(
+                format!("complex_004_primary_{name}"),
+                sort,
+                graph::GraphStyle::Rounded,
+            )
+            .with_primary_branch("master"),
+        );
+
+        // Cut through merge parents and the ongoing feature lines at different rows.
+        for max_count in [2, 3, 6] {
+            options.push(
+                GenerateGraphOption::new(
+                    format!("complex_004_{name}_max_count_{max_count}"),
+                    sort,
+                    graph::GraphStyle::Rounded,
+                )
+                .with_max_count(max_count),
+            );
+        }
+    }
+
+    copy_git_dir(repo_path, "complex_004");
+
+    assert_graph_snapshots(repo_path, &options);
+
+    Ok(())
+}
+
+#[test]
 fn primary_branch_001() -> TestResult {
     let dir = tempfile::tempdir()?;
     let repo_path = dir.path();
