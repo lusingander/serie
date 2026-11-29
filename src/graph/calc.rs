@@ -108,8 +108,9 @@ fn primary_branch_spine<'a>(
 
     while let Some(hash) = current {
         spine.insert(hash);
-        let parents = repository.parents_hash(hash);
-        current = parents.first().copied();
+        current = repository
+            .commit(hash)
+            .and_then(|commit| commit.parent_commit_hashes.first());
     }
 
     (spine, None)
@@ -126,16 +127,21 @@ fn calc_commit_positions<'a>(
     let (primary_spine, warning) = primary_branch_spine(commits, repository, primary_branch);
     let has_visible_primary = !primary_spine.is_empty();
     let min_col = if has_visible_primary { 1 } else { 0 };
+    let mut first_parent_children = Vec::new();
 
     for (pos_y, commit) in commits.iter().enumerate() {
         let is_primary = primary_spine.contains(&commit.commit_hash);
-        let filtered_children_hash = filtered_children_hash(commit, repository);
-        if filtered_children_hash.is_empty() {
-            let merge_child_pos_y = repository
-                .children_hash(&commit.commit_hash)
-                .into_iter()
-                .map(|hash| commit_pos_map[hash].1)
-                .min();
+        let children = repository.children_hash(&commit.commit_hash);
+        first_parent_children.clear();
+        first_parent_children.extend(children.iter().filter(|child_hash| {
+            repository
+                .commit(child_hash)
+                .and_then(|child| child.parent_commit_hashes.first())
+                == Some(&commit.commit_hash)
+        }));
+
+        if first_parent_children.is_empty() {
+            let merge_child_pos_y = children.iter().map(|hash| commit_pos_map[hash].1).min();
 
             let pos_x = if is_primary {
                 // For a primary spine commit with no first-parent children (i.e. tip of primary branch),
@@ -167,7 +173,7 @@ fn calc_commit_positions<'a>(
             occupy_line(&mut line_last_occupied_pos_y, pos_x, pos_y);
         } else {
             let mut pos_x =
-                update_commit_line(commit, &mut commit_line_state, &filtered_children_hash);
+                update_commit_line(commit, &mut commit_line_state, &first_parent_children);
 
             // If this is a primary spine commit and update_commit_line placed it in a column > 0
             // (e.g. because first-parent children were on non-zero columns), properly relocate
@@ -183,7 +189,7 @@ fn calc_commit_positions<'a>(
             }
 
             commit_pos_map.insert(&commit.commit_hash, (pos_x, pos_y));
-            for child_hash in filtered_children_hash {
+            for &child_hash in &first_parent_children {
                 let child_pos_x = commit_pos_map[child_hash].0;
                 occupy_line(&mut line_last_occupied_pos_y, child_pos_x, pos_y);
             }
@@ -191,20 +197,6 @@ fn calc_commit_positions<'a>(
     }
 
     (commit_pos_map, warning)
-}
-
-fn filtered_children_hash<'a>(
-    commit: &'a Commit,
-    repository: &'a Repository,
-) -> Vec<&'a CommitHash> {
-    repository
-        .children_hash(&commit.commit_hash)
-        .into_iter()
-        .filter(|child_hash| {
-            let child_parents_hash = repository.parents_hash(child_hash);
-            !child_parents_hash.is_empty() && *child_parents_hash[0] == commit.commit_hash
-        })
-        .collect()
 }
 
 fn get_first_vacant_line(
