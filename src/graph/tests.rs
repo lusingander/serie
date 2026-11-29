@@ -1205,7 +1205,7 @@ fn merge_008() -> TestResult {
 
 #[test]
 fn merge_009() -> TestResult {
-    // The merge's second-parent edge passes through "Continue topic".
+    // The merge's second-parent edge detours around "Continue topic".
     let dir = tempfile::tempdir()?;
     let repo_path = dir.path();
 
@@ -1262,8 +1262,8 @@ fn merge_009() -> TestResult {
 #[case::with_second_parent("merge_010_with_second_parent", true)]
 #[case::without_second_parent("merge_010_without_second_parent", false)]
 fn merge_010(#[case] name: &'static str, #[case] with_second_parent: bool) -> TestResult {
-    // Both histories render the same graph. The integration merge's second-parent
-    // edge hides the feature merge's edge to the same parent.
+    // The feature merge is visible as a separate connection to the integration
+    // merge's detour, which leads to their shared second parent.
     let dir = tempfile::tempdir()?;
     let repo_path = dir.path();
 
