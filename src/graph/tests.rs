@@ -1,6 +1,7 @@
 mod snapshot;
 
 use jiff::{civil::date, ToSpan};
+use rstest::rstest;
 use rustc_hash::{FxHashMap, FxHashSet};
 use snapshot::{assert_graph_snapshots, copy_git_dir, GenerateGraphOption};
 
@@ -1196,6 +1197,123 @@ fn merge_008() -> TestResult {
     ];
 
     copy_git_dir(repo_path, "merge_008");
+
+    assert_graph_snapshots(repo_path, options);
+
+    Ok(())
+}
+
+#[test]
+fn merge_009() -> TestResult {
+    // The merge's second-parent edge detours around "Continue topic".
+    let dir = tempfile::tempdir()?;
+    let repo_path = dir.path();
+
+    let git = &GitRepository::new(repo_path);
+
+    git.init();
+
+    git.commit("Initial commit", "2024-01-01");
+
+    git.checkout_b("topic");
+    git.commit("Start topic", "2024-01-02");
+
+    git.checkout_b("followup");
+    git.commit("Continue topic", "2024-01-03");
+
+    git.checkout("master");
+    git.commit("Update base", "2024-01-04");
+
+    git.checkout_b("feature");
+    git.merge(&["topic"], "2024-01-05");
+
+    git.checkout("master");
+    git.commit("Continue base", "2024-01-06");
+    git.branch_d("topic");
+
+    git.log();
+
+    let options = &[
+        GenerateGraphOption::new(
+            "merge_009_chrono",
+            git::SortCommit::Chronological,
+            graph::GraphStyle::Rounded,
+        ),
+        GenerateGraphOption::new(
+            "merge_009_topo",
+            git::SortCommit::Topological,
+            graph::GraphStyle::Rounded,
+        ),
+        GenerateGraphOption::new(
+            "merge_009_angular",
+            git::SortCommit::Chronological,
+            graph::GraphStyle::Angular,
+        ),
+    ];
+
+    copy_git_dir(repo_path, "merge_009");
+
+    assert_graph_snapshots(repo_path, options);
+
+    Ok(())
+}
+
+#[rstest]
+#[case::with_second_parent("merge_010_with_second_parent", true)]
+#[case::without_second_parent("merge_010_without_second_parent", false)]
+fn merge_010(#[case] name: &'static str, #[case] with_second_parent: bool) -> TestResult {
+    // The feature merge is visible as a separate connection to the integration
+    // merge's detour, which leads to their shared second parent.
+    let dir = tempfile::tempdir()?;
+    let repo_path = dir.path();
+
+    let git = &GitRepository::new(repo_path);
+
+    git.init();
+
+    git.commit("Initial commit", "2024-01-01");
+
+    git.checkout_b("topic");
+    git.commit("Start topic", "2024-01-02");
+
+    git.checkout_b("followup");
+    git.commit("Continue topic", "2024-01-03");
+
+    git.checkout("master");
+    git.checkout_b("review");
+    git.commit("Start review", "2024-01-06");
+
+    git.checkout_b("integration");
+    git.merge(&["topic"], "2024-01-07");
+
+    git.checkout("review");
+    git.commit("Continue review", "2024-01-09");
+
+    git.checkout("master");
+    git.commit("Update base", "2024-01-04");
+
+    git.checkout_b("feature");
+    if with_second_parent {
+        git.merge(&["topic"], "2024-01-05");
+    } else {
+        git.commit("Update feature", "2024-01-05");
+    }
+
+    git.checkout("master");
+    git.commit("Continue base", "2024-01-08");
+
+    git.checkout("review");
+    git.branch_d("topic");
+
+    git.log();
+
+    let options = &[GenerateGraphOption::new(
+        name,
+        git::SortCommit::Chronological,
+        graph::GraphStyle::Rounded,
+    )];
+
+    copy_git_dir(repo_path, name);
 
     assert_graph_snapshots(repo_path, options);
 
