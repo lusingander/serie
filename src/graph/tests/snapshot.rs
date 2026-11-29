@@ -12,7 +12,7 @@ const SNAPSHOT_DIR: &str = "./tests/graph";
 const DUMP_GRAPH_TEST_REPOS_ENV: &str = "SERIE_TEST_DUMP_GRAPH_REPOS";
 
 pub struct GenerateGraphOption {
-    output_name: &'static str,
+    output_name: String,
     sort: git::SortCommit,
     style: graph::GraphStyle,
     antialias: bool,
@@ -23,12 +23,12 @@ pub struct GenerateGraphOption {
 
 impl GenerateGraphOption {
     pub fn new(
-        output_name: &'static str,
+        output_name: impl Into<String>,
         sort: git::SortCommit,
         style: graph::GraphStyle,
     ) -> GenerateGraphOption {
         GenerateGraphOption {
-            output_name,
+            output_name: output_name.into(),
             sort,
             style,
             antialias: false,
@@ -68,7 +68,7 @@ pub fn assert_graph_snapshots(repo_path: &Path, options: &[GenerateGraphOption])
                 &actual_img,
                 Path::new(SNAPSHOT_DIR),
                 Path::new(OUTPUT_DIR),
-                option.output_name,
+                &option.output_name,
             )
             .err()
         })

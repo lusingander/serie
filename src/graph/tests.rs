@@ -650,6 +650,71 @@ fn branch_008() -> TestResult {
     Ok(())
 }
 
+#[rstest]
+#[case::abc("abc", &["a", "b", "c"])]
+#[case::acb("acb", &["a", "c", "b"])]
+#[case::bac("bac", &["b", "a", "c"])]
+#[case::bca("bca", &["b", "c", "a"])]
+#[case::cab("cab", &["c", "a", "b"])]
+#[case::cba("cba", &["c", "b", "a"])]
+#[case::unmerged_b("unmerged_b", &["a", "c"])]
+fn branch_009(#[case] name: &str, #[case] merge_order: &[&str]) -> TestResult {
+    // Interleaved feature work is merged in every order, or leaves one branch open.
+    let dir = tempfile::tempdir()?;
+    let repo_path = dir.path();
+    let git = &GitRepository::new(repo_path);
+    let mut date = date(2024, 1, 1);
+    let mut next_date = || {
+        let result = date.to_string();
+        date = date.checked_add(1.day()).unwrap();
+        result
+    };
+
+    git.init();
+    git.commit("Initial commit", &next_date());
+
+    for branch in ["a", "b", "c"] {
+        git.checkout("master");
+        git.checkout_b(branch);
+        git.commit(&format!("Start {branch}"), &next_date());
+    }
+
+    git.checkout("master");
+    git.commit("Update main", &next_date());
+
+    for branch in ["b", "a", "c"] {
+        git.checkout(branch);
+        git.commit(&format!("Continue {branch}"), &next_date());
+    }
+
+    git.checkout("master");
+    for branch in merge_order {
+        git.merge(&[branch], &next_date());
+    }
+
+    git.log();
+
+    let name = format!("branch_009_{name}");
+    let options = &[
+        GenerateGraphOption::new(
+            format!("{name}_chrono"),
+            git::SortCommit::Chronological,
+            graph::GraphStyle::Rounded,
+        ),
+        GenerateGraphOption::new(
+            format!("{name}_topo"),
+            git::SortCommit::Topological,
+            graph::GraphStyle::Rounded,
+        ),
+    ];
+
+    copy_git_dir(repo_path, &name);
+
+    assert_graph_snapshots(repo_path, options);
+
+    Ok(())
+}
+
 #[test]
 fn merge_001() -> TestResult {
     let dir = tempfile::tempdir()?;
