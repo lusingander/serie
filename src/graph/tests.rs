@@ -650,6 +650,71 @@ fn branch_008() -> TestResult {
     Ok(())
 }
 
+#[rstest]
+#[case::abc("abc", &["a", "b", "c"])]
+#[case::acb("acb", &["a", "c", "b"])]
+#[case::bac("bac", &["b", "a", "c"])]
+#[case::bca("bca", &["b", "c", "a"])]
+#[case::cab("cab", &["c", "a", "b"])]
+#[case::cba("cba", &["c", "b", "a"])]
+#[case::unmerged_b("unmerged_b", &["a", "c"])]
+fn branch_009(#[case] name: &str, #[case] merge_order: &[&str]) -> TestResult {
+    // Interleaved feature work is merged in every order, or leaves one branch open.
+    let dir = tempfile::tempdir()?;
+    let repo_path = dir.path();
+    let git = &GitRepository::new(repo_path);
+    let mut date = date(2024, 1, 1);
+    let mut next_date = || {
+        let result = date.to_string();
+        date = date.checked_add(1.day()).unwrap();
+        result
+    };
+
+    git.init();
+    git.commit("Initial commit", &next_date());
+
+    for branch in ["a", "b", "c"] {
+        git.checkout("master");
+        git.checkout_b(branch);
+        git.commit(&format!("Start {branch}"), &next_date());
+    }
+
+    git.checkout("master");
+    git.commit("Update main", &next_date());
+
+    for branch in ["b", "a", "c"] {
+        git.checkout(branch);
+        git.commit(&format!("Continue {branch}"), &next_date());
+    }
+
+    git.checkout("master");
+    for branch in merge_order {
+        git.merge(&[branch], &next_date());
+    }
+
+    git.log();
+
+    let name = format!("branch_009_{name}");
+    let options = &[
+        GenerateGraphOption::new(
+            format!("{name}_chrono"),
+            git::SortCommit::Chronological,
+            graph::GraphStyle::Rounded,
+        ),
+        GenerateGraphOption::new(
+            format!("{name}_topo"),
+            git::SortCommit::Topological,
+            graph::GraphStyle::Rounded,
+        ),
+    ];
+
+    copy_git_dir(repo_path, &name);
+
+    assert_graph_snapshots(repo_path, options);
+
+    Ok(())
+}
+
 #[test]
 fn merge_001() -> TestResult {
     let dir = tempfile::tempdir()?;
@@ -1314,6 +1379,84 @@ fn merge_010(#[case] name: &'static str, #[case] with_second_parent: bool) -> Te
     )];
 
     copy_git_dir(repo_path, name);
+
+    assert_graph_snapshots(repo_path, options);
+
+    Ok(())
+}
+
+#[rstest]
+#[case::open("open", false)]
+#[case::merged("merged", true)]
+fn merge_011(#[case] name: &str, #[case] merge_feature: bool) -> TestResult {
+    // One feature repeatedly syncs main as other pull requests land, then merges back.
+    let dir = tempfile::tempdir()?;
+    let repo_path = dir.path();
+    let git = &GitRepository::new(repo_path);
+    let mut date = date(2024, 1, 1);
+    let mut next_date = || {
+        let result = date.to_string();
+        date = date.checked_add(1.day()).unwrap();
+        result
+    };
+
+    git.init();
+    git.commit("Initial commit", &next_date());
+    git.checkout_b("feature");
+    git.commit("Start feature", &next_date());
+
+    for round in 1..=3 {
+        let topic = format!("topic-{round}");
+        git.checkout("master");
+        git.checkout_b(&topic);
+        git.commit(&format!("Topic {round}"), &next_date());
+
+        git.checkout("feature");
+        git.commit(&format!("Feature work {round}"), &next_date());
+
+        git.checkout("master");
+        git.merge(&[&topic], &next_date());
+        git.branch_d(&topic);
+
+        git.checkout("feature");
+        git.merge(&["master"], &next_date());
+        git.commit(&format!("After sync {round}"), &next_date());
+    }
+
+    if merge_feature {
+        git.checkout("master");
+        git.merge(&["feature"], &next_date());
+    }
+
+    git.log();
+
+    let name = format!("merge_011_{name}");
+    let options = &[
+        GenerateGraphOption::new(
+            format!("{name}_chrono"),
+            git::SortCommit::Chronological,
+            graph::GraphStyle::Rounded,
+        ),
+        GenerateGraphOption::new(
+            format!("{name}_topo"),
+            git::SortCommit::Topological,
+            graph::GraphStyle::Rounded,
+        ),
+        GenerateGraphOption::new(
+            format!("{name}_primary_chrono"),
+            git::SortCommit::Chronological,
+            graph::GraphStyle::Rounded,
+        )
+        .with_primary_branch("master"),
+        GenerateGraphOption::new(
+            format!("{name}_primary_topo"),
+            git::SortCommit::Topological,
+            graph::GraphStyle::Rounded,
+        )
+        .with_primary_branch("master"),
+    ];
+
+    copy_git_dir(repo_path, &name);
 
     assert_graph_snapshots(repo_path, options);
 
@@ -2069,6 +2212,94 @@ fn complex_003() -> TestResult {
     copy_git_dir(repo_path, "complex_003");
 
     assert_graph_snapshots(repo_path, options);
+
+    Ok(())
+}
+
+#[test]
+fn complex_004() -> TestResult {
+    // Short-lived pull requests reuse columns between two ongoing feature branches.
+    let dir = tempfile::tempdir()?;
+    let repo_path = dir.path();
+    let git = &GitRepository::new(repo_path);
+    let mut date = date(2024, 1, 1);
+    let mut next_date = || {
+        let result = date.to_string();
+        date = date.checked_add(1.day()).unwrap();
+        result
+    };
+
+    git.init();
+    git.commit("Initial commit", &next_date());
+
+    for branch in ["feature-a", "feature-b"] {
+        git.checkout("master");
+        git.checkout_b(branch);
+        git.commit(&format!("Start {branch}"), &next_date());
+    }
+
+    git.checkout("master");
+    git.commit("Update main", &next_date());
+
+    for round in 1..=3 {
+        let topic = format!("topic-{round}");
+        git.checkout("master");
+        git.checkout_b(&topic);
+        git.commit(&format!("Start topic {round}"), &next_date());
+
+        git.checkout("feature-a");
+        git.commit(&format!("Feature a work {round}"), &next_date());
+
+        git.checkout(&topic);
+        git.commit(&format!("Finish topic {round}"), &next_date());
+        git.checkout("master");
+        git.merge(&[&topic], &next_date());
+        git.branch_d(&topic);
+
+        // Feature b pauses for a round, then resumes after more work has landed.
+        if round != 2 {
+            git.checkout("feature-b");
+            git.commit(&format!("Feature b work {round}"), &next_date());
+        }
+    }
+
+    git.log();
+
+    let mut options = Vec::new();
+    for (name, sort) in [
+        ("chrono", git::SortCommit::Chronological),
+        ("topo", git::SortCommit::Topological),
+    ] {
+        options.push(GenerateGraphOption::new(
+            format!("complex_004_{name}"),
+            sort,
+            graph::GraphStyle::Rounded,
+        ));
+        options.push(
+            GenerateGraphOption::new(
+                format!("complex_004_primary_{name}"),
+                sort,
+                graph::GraphStyle::Rounded,
+            )
+            .with_primary_branch("master"),
+        );
+
+        // Cut through merge parents and the ongoing feature lines at different rows.
+        for max_count in [2, 3, 6] {
+            options.push(
+                GenerateGraphOption::new(
+                    format!("complex_004_{name}_max_count_{max_count}"),
+                    sort,
+                    graph::GraphStyle::Rounded,
+                )
+                .with_max_count(max_count),
+            );
+        }
+    }
+
+    copy_git_dir(repo_path, "complex_004");
+
+    assert_graph_snapshots(repo_path, &options);
 
     Ok(())
 }
