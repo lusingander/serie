@@ -117,7 +117,7 @@ pub enum SortCommit {
 }
 
 type CommitMap = FxHashMap<CommitHash, Commit>;
-type CommitsMap = FxHashMap<CommitHash, Vec<CommitHash>>;
+type ChildrenMap = FxHashMap<CommitHash, Vec<CommitHash>>;
 
 type RefMap = FxHashMap<CommitHash, Vec<Ref>>;
 
@@ -126,8 +126,7 @@ pub struct Repository {
     path: PathBuf,
     commit_map: CommitMap,
 
-    parents_map: CommitsMap,
-    children_map: CommitsMap,
+    children_map: ChildrenMap,
 
     ref_map: RefMap,
     head: Head,
@@ -155,7 +154,7 @@ impl Repository {
         let commits = merge_stashes_to_commits(commits, stashes);
         let commit_hashes = commits.iter().map(|c| c.commit_hash.clone()).collect();
 
-        let (parents_map, children_map) = build_commits_maps(&commits);
+        let children_map = build_children_map(&commits);
         let commit_map = to_commit_map(commits);
 
         let stash_ref_map = load_stashes_as_refs(path);
@@ -164,7 +163,6 @@ impl Repository {
         Ok(Self::new(
             path.to_path_buf(),
             commit_map,
-            parents_map,
             children_map,
             ref_map,
             head,
@@ -175,8 +173,7 @@ impl Repository {
     pub fn new(
         path: PathBuf,
         commit_map: CommitMap,
-        parents_map: CommitsMap,
-        children_map: CommitsMap,
+        children_map: ChildrenMap,
         ref_map: RefMap,
         head: Head,
         commit_hashes: Vec<CommitHash>,
@@ -184,7 +181,6 @@ impl Repository {
         Self {
             path,
             commit_map,
-            parents_map,
             children_map,
             ref_map,
             head,
@@ -203,17 +199,10 @@ impl Repository {
             .collect()
     }
 
-    pub fn parents_hash(&self, commit_hash: &CommitHash) -> Vec<&CommitHash> {
-        self.parents_map
-            .get(commit_hash)
-            .map(|hs| hs.iter().collect::<Vec<&CommitHash>>())
-            .unwrap_or_default()
-    }
-
-    pub fn children_hash(&self, commit_hash: &CommitHash) -> Vec<&CommitHash> {
+    pub fn children_hash(&self, commit_hash: &CommitHash) -> &[CommitHash] {
         self.children_map
             .get(commit_hash)
-            .map(|hs| hs.iter().collect::<Vec<&CommitHash>>())
+            .map(Vec::as_slice)
             .unwrap_or_default()
     }
 
@@ -426,16 +415,11 @@ fn parse_parent_commit_hashes(s: &str) -> Vec<CommitHash> {
     s.split(' ').map(|s| s.into()).collect()
 }
 
-fn build_commits_maps(commits: &Vec<Commit>) -> (CommitsMap, CommitsMap) {
-    let mut parents_map: CommitsMap = FxHashMap::default();
-    let mut children_map: CommitsMap = FxHashMap::default();
+fn build_children_map(commits: &[Commit]) -> ChildrenMap {
+    let mut children_map = ChildrenMap::default();
     for commit in commits {
         let hash = &commit.commit_hash;
         for parent_hash in &commit.parent_commit_hashes {
-            parents_map
-                .entry(hash.clone())
-                .or_default()
-                .push(parent_hash.clone());
             children_map
                 .entry(parent_hash.clone())
                 .or_default()
@@ -443,7 +427,7 @@ fn build_commits_maps(commits: &Vec<Commit>) -> (CommitsMap, CommitsMap) {
         }
     }
 
-    (parents_map, children_map)
+    children_map
 }
 
 fn to_commit_map(commits: Vec<Commit>) -> CommitMap {

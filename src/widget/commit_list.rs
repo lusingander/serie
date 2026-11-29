@@ -1289,7 +1289,6 @@ mod tests {
             commit_map,
             FxHashMap::default(),
             FxHashMap::default(),
-            FxHashMap::default(),
             Head::None,
             commit_hashes,
         );
