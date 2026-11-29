@@ -1385,6 +1385,84 @@ fn merge_010(#[case] name: &'static str, #[case] with_second_parent: bool) -> Te
     Ok(())
 }
 
+#[rstest]
+#[case::open("open", false)]
+#[case::merged("merged", true)]
+fn merge_011(#[case] name: &str, #[case] merge_feature: bool) -> TestResult {
+    // One feature repeatedly syncs main as other pull requests land, then merges back.
+    let dir = tempfile::tempdir()?;
+    let repo_path = dir.path();
+    let git = &GitRepository::new(repo_path);
+    let mut date = date(2024, 1, 1);
+    let mut next_date = || {
+        let result = date.to_string();
+        date = date.checked_add(1.day()).unwrap();
+        result
+    };
+
+    git.init();
+    git.commit("Initial commit", &next_date());
+    git.checkout_b("feature");
+    git.commit("Start feature", &next_date());
+
+    for round in 1..=3 {
+        let topic = format!("topic-{round}");
+        git.checkout("master");
+        git.checkout_b(&topic);
+        git.commit(&format!("Topic {round}"), &next_date());
+
+        git.checkout("feature");
+        git.commit(&format!("Feature work {round}"), &next_date());
+
+        git.checkout("master");
+        git.merge(&[&topic], &next_date());
+        git.branch_d(&topic);
+
+        git.checkout("feature");
+        git.merge(&["master"], &next_date());
+        git.commit(&format!("After sync {round}"), &next_date());
+    }
+
+    if merge_feature {
+        git.checkout("master");
+        git.merge(&["feature"], &next_date());
+    }
+
+    git.log();
+
+    let name = format!("merge_011_{name}");
+    let options = &[
+        GenerateGraphOption::new(
+            format!("{name}_chrono"),
+            git::SortCommit::Chronological,
+            graph::GraphStyle::Rounded,
+        ),
+        GenerateGraphOption::new(
+            format!("{name}_topo"),
+            git::SortCommit::Topological,
+            graph::GraphStyle::Rounded,
+        ),
+        GenerateGraphOption::new(
+            format!("{name}_primary_chrono"),
+            git::SortCommit::Chronological,
+            graph::GraphStyle::Rounded,
+        )
+        .with_primary_branch("master"),
+        GenerateGraphOption::new(
+            format!("{name}_primary_topo"),
+            git::SortCommit::Topological,
+            graph::GraphStyle::Rounded,
+        )
+        .with_primary_branch("master"),
+    ];
+
+    copy_git_dir(repo_path, &name);
+
+    assert_graph_snapshots(repo_path, options);
+
+    Ok(())
+}
+
 #[test]
 fn stash_001() -> TestResult {
     // Test case for multiple stashes, the most recent commit is normal commit
