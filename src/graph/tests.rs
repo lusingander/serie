@@ -1792,7 +1792,11 @@ fn orphan_003() -> TestResult {
     git.commit("Root 3", "2024-01-03");
 
     // Every row has the same empty edge list, but its commit is in a different column.
-    let repository = git::Repository::load(repo_path, git::SortCommit::Chronological, None, true)?;
+    let repository = git::Repository::load(
+        repo_path,
+        &git::LogOptions::default(),
+        &git::RevListOptions::all(),
+    )?;
     let graph = graph::calc_graph(&repository, None);
     assert!(graph.edges.iter().all(Vec::is_empty));
     assert_eq!(
@@ -2022,7 +2026,11 @@ fn complex_002() -> TestResult {
         }
     }
 
-    let repository = git::Repository::load(repo_path, git::SortCommit::Chronological, None, true)?;
+    let repository = git::Repository::load(
+        repo_path,
+        &git::LogOptions::default(),
+        &git::RevListOptions::all(),
+    )?;
     let graph = graph::calc_graph(&repository, None);
     let mut connections: FxHashMap<(graph::EdgeType, usize), FxHashSet<(usize, usize)>> =
         FxHashMap::default();
@@ -2356,8 +2364,11 @@ fn primary_branch_001() -> TestResult {
 
     assert_graph_snapshots(repo_path, options);
 
-    let normal_repository =
-        git::Repository::load(repo_path, git::SortCommit::Chronological, None, true)?;
+    let normal_repository = git::Repository::load(
+        repo_path,
+        &git::LogOptions::default(),
+        &git::RevListOptions::all(),
+    )?;
     let normal_graph = graph::calc_graph(&normal_repository, None);
     let normal_feature_tip = normal_graph
         .commits
@@ -2370,7 +2381,12 @@ fn primary_branch_001() -> TestResult {
     );
 
     for sort in [git::SortCommit::Chronological, git::SortCommit::Topological] {
-        let repository = git::Repository::load(repo_path, sort, None, true)?;
+        let log_options = git::LogOptions {
+            sort,
+            ..Default::default()
+        };
+        let repository =
+            git::Repository::load(repo_path, &log_options, &git::RevListOptions::all())?;
         let graph = graph::calc_graph(&repository, Some("master"));
 
         assert_eq!(graph.warning, None);
@@ -2490,7 +2506,11 @@ fn primary_branch_merge_back() -> TestResult {
     git.commit("feat3", "2024-01-08");
     git.checkout("master");
 
-    let repository = git::Repository::load(repo_path, git::SortCommit::Chronological, None, true)?;
+    let repository = git::Repository::load(
+        repo_path,
+        &git::LogOptions::default(),
+        &git::RevListOptions::all(),
+    )?;
     let graph = graph::calc_graph(&repository, Some("master"));
 
     let m4 = graph.commits.iter().find(|c| c.subject == "004").unwrap();
@@ -2535,7 +2555,11 @@ fn primary_branch_fallback_unresolved_or_none() -> TestResult {
     git.checkout("master");
     git.commit("003", "2024-01-03");
 
-    let repository = git::Repository::load(repo_path, git::SortCommit::Chronological, None, true)?;
+    let repository = git::Repository::load(
+        repo_path,
+        &git::LogOptions::default(),
+        &git::RevListOptions::all(),
+    )?;
 
     let graph_none = graph::calc_graph(&repository, None);
     let graph_unknown = graph::calc_graph(&repository, Some("nonexistent_branch"));
@@ -2568,22 +2592,26 @@ fn primary_branch_max_count() -> TestResult {
 
     git.checkout("master");
 
+    let list_opts = git::RevListOptions::all();
+    let log_opts = |c| git::LogOptions {
+        max_count: Some(c),
+        ..Default::default()
+    };
+
     // Case 1: max_count = 2 (only feat3 and feat2 loaded, primary branch master tip is excluded)
     // Must return warning and fall back to the normal graph layout.
-    let repo_truncated =
-        git::Repository::load(repo_path, git::SortCommit::Chronological, Some(2), true)?;
+    let repo_truncated = git::Repository::load(repo_path, &log_opts(2), &list_opts)?;
     let graph_truncated = graph::calc_graph(&repo_truncated, Some("master"));
     let graph_normal = graph::calc_graph(&repo_truncated, None);
     assert_eq!(graph_truncated.commit_pos_map, graph_normal.commit_pos_map);
     assert_eq!(
         graph_truncated.warning.as_deref(),
-        Some("Primary branch 'master' tip is not included in the loaded commits")
+        Some("Primary branch 'master' could not be resolved")
     );
 
     // Case 2: max_count = 5 (all commits loaded, primary branch master tip is visible)
     // Feature commits must be on pos_x = 1, and master commits on pos_x = 0.
-    let repo_full =
-        git::Repository::load(repo_path, git::SortCommit::Chronological, Some(5), true)?;
+    let repo_full = git::Repository::load(repo_path, &log_opts(5), &list_opts)?;
     let graph_full = graph::calc_graph(&repo_full, Some("master"));
     let feat3_full = graph_full
         .commits
@@ -2600,8 +2628,7 @@ fn primary_branch_max_count() -> TestResult {
 
     // Case 3: max_count = 4 (feat3, feat2, feat1, 002 loaded; master tip 002 is included, older 001 truncated)
     // Pinning the visible part of the spine to column 0.
-    let repo_part =
-        git::Repository::load(repo_path, git::SortCommit::Chronological, Some(4), true)?;
+    let repo_part = git::Repository::load(repo_path, &log_opts(4), &list_opts)?;
     let graph_part = graph::calc_graph(&repo_part, Some("master"));
     let feat3_part = graph_part
         .commits
