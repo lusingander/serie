@@ -6,7 +6,7 @@ use std::{
 };
 
 use jiff::{fmt::temporal::Pieces, tz::TimeZone, ZonedDateTime};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::Result;
 
@@ -134,24 +134,67 @@ pub struct Repository {
     commit_hashes: Vec<CommitHash>,
 }
 
+#[derive(Clone, Debug)]
+pub enum RefMatch {
+    All,
+    Glob(Vec<String>),
+}
+
+#[derive(Clone, Default)]
+pub struct RevListOptions {
+    pub branch_refs: Option<RefMatch>,
+    pub tag_refs: Option<RefMatch>,
+    pub remote_refs: Option<RefMatch>,
+    pub refs: Option<RefMatch>,
+    pub revisions: Vec<String>,
+    pub stash: bool,
+}
+
+impl RevListOptions {
+    pub fn all() -> Self {
+        Self {
+            branch_refs: Some(RefMatch::All),
+            tag_refs: Some(RefMatch::All),
+            remote_refs: Some(RefMatch::All),
+            refs: None,
+            revisions: vec!["HEAD".to_owned()],
+            stash: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct LogOptions {
+    pub sort: SortCommit,
+    pub max_count: Option<usize>,
+    pub mailmap: bool,
+}
+
+impl Default for LogOptions {
+    fn default() -> Self {
+        Self {
+            sort: SortCommit::Chronological,
+            max_count: None,
+            mailmap: true,
+        }
+    }
+}
+
 impl Repository {
-    pub fn load(
-        path: &Path,
-        sort: SortCommit,
-        max_count: Option<usize>,
-        mailmap: bool,
-    ) -> Result<Self> {
+    pub fn load(path: &Path, log_opts: &LogOptions, list_opts: &RevListOptions) -> Result<Self> {
         check_git_repository(path)?;
 
         let (mut ref_map, head) = load_refs(path);
 
-        let stashes = load_all_stashes(path, mailmap);
-        let commits = load_all_commits(path, sort, &head, &stashes, max_count, mailmap);
+        let stashes = load_all_stashes(path, &log_opts);
+        let mut commits = load_all_commits(path, &log_opts, &list_opts, &stashes);
         if commits.is_empty() {
-            return Err("no commits in the repository".into());
+            return Err("no commits to show".into());
         }
 
-        let commits = merge_stashes_to_commits(commits, stashes);
+        if list_opts.stash {
+            commits = merge_stashes_to_commits(commits, stashes);
+        }
         let commit_hashes = commits.iter().map(|c| c.commit_hash.clone()).collect();
 
         let children_map = build_children_map(&commits);
@@ -159,6 +202,7 @@ impl Repository {
 
         let stash_ref_map = load_stashes_as_refs(path);
         merge_ref_maps(&mut ref_map, stash_ref_map);
+        prune_ref_map(&mut ref_map, &commit_map);
 
         Ok(Self::new(
             path.to_path_buf(),
@@ -260,40 +304,71 @@ fn check_git_repository(path: &Path) -> Result<()> {
 
 fn load_all_commits(
     path: &Path,
-    sort: SortCommit,
-    head: &Head,
+    log_opts: &LogOptions,
+    list_opts: &RevListOptions,
     stashes: &[Commit],
-    max_count: Option<usize>,
-    mailmap: bool,
 ) -> Vec<Commit> {
     let mut cmd = Command::new("git");
-    cmd.arg("log");
+    cmd.arg("log")
+        .current_dir(path)
+        .stdout(Stdio::piped())
+        .arg(format!(
+            "--pretty={}",
+            load_commits_format(log_opts.mailmap)
+        ))
+        .arg("--date=iso-strict")
+        .arg("-z"); // use NUL as a delimiter
 
-    cmd.arg(match sort {
+    cmd.arg(match log_opts.sort {
         SortCommit::Chronological => "--date-order",
         SortCommit::Topological => "--topo-order",
-    })
-    .arg(format!("--pretty={}", load_commits_format(mailmap)))
-    .arg("--date=iso-strict")
-    .arg("-z"); // use NUL as a delimiter
-
-    // exclude stashes and other refs
-    cmd.arg("--branches").arg("--remotes").arg("--tags");
-
-    // commits that are reachable from the stashes
-    stashes.iter().for_each(|stash| {
-        cmd.arg(stash.parent_commit_hashes[0].as_str());
     });
 
-    if !matches!(head, Head::None) {
-        cmd.arg("HEAD");
-    }
-
-    if let Some(n) = max_count {
+    if let Some(n) = log_opts.max_count {
         cmd.arg("--max-count").arg(n.to_string());
     }
 
-    cmd.current_dir(path).stdout(Stdio::piped());
+    for (spec, opt, all_opt) in [
+        (&list_opts.branch_refs, "--branches", None),
+        (&list_opts.tag_refs, "--tags", None),
+        (&list_opts.remote_refs, "--remotes", None),
+        (
+            &list_opts.refs,
+            "--glob",
+            Some(["--exclude=refs/stash", "--all"].as_slice()),
+        ),
+    ] {
+        match spec {
+            Some(RefMatch::All) => {
+                cmd.args(all_opt.unwrap_or(&[opt]));
+            }
+            Some(RefMatch::Glob(patterns)) => {
+                for p in patterns {
+                    cmd.arg(format!("{opt}={p}"));
+                }
+            }
+            None => {}
+        }
+    }
+
+    cmd.arg("--end-of-options");
+
+    for v in &list_opts.revisions {
+        cmd.arg(v);
+    }
+
+    // commits that are reachable from the stashes
+    if list_opts.stash {
+        stashes.iter().for_each(|stash| {
+            // A stash commit has multiple parents.
+            // The first one should be the commit the stash was created from.
+            // To simplify the graph we only list that one and graft the stashes back afterwards.
+            let hash = &stash.parent_commit_hashes[0];
+            cmd.arg(hash.as_str());
+        })
+    }
+
+    cmd.arg("--");
 
     let mut process = cmd.spawn().unwrap();
 
@@ -333,11 +408,14 @@ fn load_all_commits(
     commits
 }
 
-fn load_all_stashes(path: &Path, mailmap: bool) -> Vec<Commit> {
+fn load_all_stashes(path: &Path, log_opts: &LogOptions) -> Vec<Commit> {
     let mut cmd = Command::new("git")
         .arg("stash")
         .arg("list")
-        .arg(format!("--pretty={}", load_commits_format(mailmap)))
+        .arg(format!(
+            "--pretty={}",
+            load_commits_format(log_opts.mailmap)
+        ))
         .arg("--date=iso-strict")
         .arg("-z") // use NUL as a delimiter
         .current_dir(path)
@@ -441,18 +519,31 @@ fn merge_stashes_to_commits(commits: Vec<Commit>, stashes: Vec<Commit>) -> Vec<C
     // Stash commit has multiple parent commits, but the first parent commit is the commit that the stash was created from.
     // If the first parent commit is not found, the stash commit is ignored.
     let mut ret = Vec::new();
-    let mut statsh_map: FxHashMap<CommitHash, Vec<Commit>> =
-        stashes
-            .into_iter()
-            .fold(FxHashMap::default(), |mut acc, commit| {
-                let parent = commit.parent_commit_hashes[0].clone();
-                acc.entry(parent).or_default().push(commit);
-                acc
-            });
+    // List stashes that were created from a given parent commit
+    let mut stash_map: FxHashMap<CommitHash, Vec<Commit>> = FxHashMap::default();
+    // The commit list may already include stash refs.
+    // This map tracks whether we've already seen them to avoid inserting duplicates.
+    // The graph will be less pretty but duplicates break rendering.
+    let mut missing_stashes: FxHashSet<CommitHash> = FxHashSet::default();
+    for commit in stashes {
+        let hash = &commit.commit_hash;
+        missing_stashes.insert(hash.clone());
+        let parent_hash = &commit.parent_commit_hashes[0];
+        stash_map
+            .entry(parent_hash.clone())
+            .or_default()
+            .push(commit);
+    }
+
     for commit in commits {
-        if let Some(stashes) = statsh_map.remove(&commit.commit_hash) {
+        let hash = &commit.commit_hash;
+        missing_stashes.remove(hash);
+        if let Some(stashes) = stash_map.remove(hash) {
             for stash in stashes {
-                ret.push(stash);
+                // unless the stash itself was already seen, list them before the parent
+                if missing_stashes.contains(&stash.commit_hash) {
+                    ret.push(stash);
+                }
             }
         }
         ret.push(commit);
@@ -566,6 +657,10 @@ fn merge_ref_maps(m1: &mut RefMap, m2: RefMap) {
     for (k, v) in m2 {
         m1.entry(k).or_default().extend(v);
     }
+}
+
+fn prune_ref_map(m1: &mut RefMap, commits: &CommitMap) {
+    m1.retain(|hash, _| commits.contains_key(hash));
 }
 
 fn parse_branch_refs(hash: &str, refs: &str) -> Option<Ref> {

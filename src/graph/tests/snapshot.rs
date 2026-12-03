@@ -80,11 +80,15 @@ pub fn assert_graph_snapshots(repo_path: &Path, options: &[GenerateGraphOption])
 
 fn render_graph_image(path: &Path, option: &GenerateGraphOption) -> image::RgbaImage {
     // Build graphs in the same way as application
-    let max_count = option.max_count;
+    let log_opts = git::LogOptions {
+        sort: option.sort,
+        max_count: option.max_count,
+        ..Default::default()
+    };
     let graph_color_config = config::GraphColorConfig::default();
     let graph_color_set = color::GraphColorSet::new(&graph_color_config);
     let cell_width_type = option.cell_width_type;
-    let repository = git::Repository::load(path, option.sort, max_count, true).unwrap();
+    let repository = git::Repository::load(path, &log_opts, &git::RevListOptions::all()).unwrap();
     let graph = graph::calc_graph(&repository, option.primary_branch.as_deref());
     let image_params = graph::ImageParams::new(&graph_color_set, cell_width_type, option.antialias);
     let mut drawing_pixels = graph::DrawingPixels::new(&image_params);
