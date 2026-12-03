@@ -73,6 +73,14 @@ struct Args {
     #[arg(short = 'b', long, value_name = "BRANCH")]
     primary_branch: Option<String>,
 
+    /// When displaying stash refs, simplify the graph
+    #[arg(long, conflicts_with = "no_simplify_stash")]
+    simplify_stash: bool,
+
+    /// When displaying stash refs, do not simplify the graph
+    #[arg(long, conflicts_with = "simplify_stash")]
+    no_simplify_stash: bool,
+
     #[command(flatten)]
     revision_options: Option<RevisionArgs>,
 }
@@ -85,6 +93,14 @@ impl Args {
             false
         } else {
             configured.unwrap_or(false)
+        }
+    }
+
+    fn resolve_simplify_stashes(&self, configured: bool) -> bool {
+        if self.no_simplify_stash {
+            false
+        } else {
+            self.simplify_stash || configured
         }
     }
 }
@@ -297,6 +313,7 @@ fn main() -> Result<()> {
     let graph_width = args.graph_width.or(core_config.option.graph_width);
     let graph_style = args.graph_style.or(core_config.option.graph_style).into();
     let graph_antialias = args.resolve_graph_antialias(core_config.option.graph_antialias);
+    let simplify_stash = args.resolve_simplify_stashes(core_config.git.simplify_stash);
     let graph_image_width_mode = graph_config.row_image_width;
     let initial_selection = args
         .initial_selection
@@ -311,6 +328,7 @@ fn main() -> Result<()> {
         sort: args.order.or(core_config.option.order).into(),
         max_count: args.max_count,
         mailmap,
+        simplify_stash,
         ..Default::default()
     };
     let list_opts: git::RevListOptions = args

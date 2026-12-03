@@ -168,6 +168,7 @@ pub struct LogOptions {
     pub sort: SortCommit,
     pub max_count: Option<usize>,
     pub mailmap: bool,
+    pub simplify_stash: bool,
 }
 
 impl Default for LogOptions {
@@ -176,6 +177,7 @@ impl Default for LogOptions {
             sort: SortCommit::Chronological,
             max_count: None,
             mailmap: true,
+            simplify_stash: true,
         }
     }
 }
@@ -192,7 +194,7 @@ impl Repository {
             return Err("no commits to show".into());
         }
 
-        if list_opts.stash {
+        if list_opts.stash && log_opts.simplify_stash {
             commits = merge_stashes_to_commits(commits, stashes);
         }
         let commit_hashes = commits.iter().map(|c| c.commit_hash.clone()).collect();
@@ -363,7 +365,11 @@ fn load_all_commits(
             // A stash commit has multiple parents.
             // The first one should be the commit the stash was created from.
             // To simplify the graph we only list that one and graft the stashes back afterwards.
-            let hash = &stash.parent_commit_hashes[0];
+            let hash = if log_opts.simplify_stash {
+                &stash.parent_commit_hashes[0]
+            } else {
+                &stash.commit_hash
+            };
             cmd.arg(hash.as_str());
         })
     }
