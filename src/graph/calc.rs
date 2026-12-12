@@ -128,7 +128,6 @@ fn calc_commit_positions<'a>(
     let min_col = usize::from(!primary_spine.is_empty());
     let mut commit_line_state: Vec<Option<&CommitHash>> = vec![None; min_col];
     let mut detour_columns: FxHashMap<usize, &Commit> = FxHashMap::default();
-    let mut first_parent_children = Vec::new();
 
     let is_first_parent_of = |parent: &CommitHash, child: &CommitHash| {
         repository
@@ -148,41 +147,35 @@ fn calc_commit_positions<'a>(
 
     for (pos_y, commit) in commits.iter().enumerate() {
         let hash = &commit.commit_hash;
-        let is_primary = primary_spine.contains(hash);
         let children = repository.children_hash(hash);
-        first_parent_children.clear();
-        first_parent_children.extend(
-            children
-                .iter()
-                .filter(|child| is_first_parent_of(hash, child)),
-        );
 
-        let pos_x = if first_parent_children.is_empty() {
-            let pos_x = if is_primary {
-                0
-            } else if children.is_empty() {
-                first_vacant_line(&commit_line_state, min_col).unwrap_or(commit_line_state.len())
-            } else {
-                // A merged tip can only reuse a column that was free at its first merge.
-                commit_line_state
-                    .iter()
-                    .position(|&line| line == Some(hash))
-                    .unwrap_or(commit_line_state.len())
-            };
-            add_commit_line(commit, &mut commit_line_state, pos_x);
-            pos_x
+        // Release all first-parent lines, inheriting the leftmost column.
+        let inherited_x = children
+            .iter()
+            .filter_map(|child| {
+                let (x, y) = commit_pos_map[child];
+                if commits[y].parent_commit_hashes[0] != *hash {
+                    return None;
+                }
+                commit_line_state[x] = None;
+                Some(x)
+            })
+            .min();
+
+        let pos_x = if primary_spine.contains(hash) {
+            0
+        } else if let Some(x) = inherited_x {
+            x
+        } else if children.is_empty() {
+            first_vacant_line(&commit_line_state, min_col).unwrap_or(commit_line_state.len())
         } else {
-            let pos_x = update_commit_line(commit, &mut commit_line_state, &first_parent_children);
-
-            // The primary tip can have first-parent children on other branches.
-            if is_primary && pos_x != 0 {
-                commit_line_state[pos_x] = None;
-                commit_line_state[0] = Some(hash);
-                0
-            } else {
-                pos_x
-            }
+            // A merged tip can only reuse a column that was free at its first merge.
+            commit_line_state
+                .iter()
+                .position(|&line| line == Some(hash))
+                .unwrap_or(commit_line_state.len())
         };
+        add_commit_line(commit, &mut commit_line_state, pos_x);
 
         // Stop protecting a detour once it reaches its parent or a tip takes its column.
         detour_columns
@@ -250,32 +243,6 @@ fn add_commit_line<'a>(
     commit_line_state[pos_x] = Some(&commit.commit_hash);
 }
 
-fn update_commit_line<'a>(
-    commit: &'a Commit,
-    commit_line_state: &mut [Option<&'a CommitHash>],
-    target_commit_hashes: &[&CommitHash],
-) -> usize {
-    if commit_line_state.is_empty() {
-        return 0;
-    }
-    let mut min_pos_x = commit_line_state.len().saturating_sub(1);
-    for target_hash in target_commit_hashes {
-        for (pos_x, commit_hash) in commit_line_state.iter().enumerate() {
-            if let Some(hash) = commit_hash {
-                if hash == target_hash {
-                    commit_line_state[pos_x] = None;
-                    if min_pos_x > pos_x {
-                        min_pos_x = pos_x;
-                    }
-                    break;
-                }
-            }
-        }
-    }
-    commit_line_state[min_pos_x] = Some(&commit.commit_hash);
-    min_pos_x
-}
-
 #[derive(Debug, Clone)]
 struct WrappedEdge<'a> {
     edge: Edge,
@@ -313,31 +280,44 @@ fn calc_edges(
     commits: &[&Commit],
     repository: &Repository,
 ) -> (Vec<Vec<Edge>>, usize) {
-    let mut max_pos_x = 0;
     let mut edges: Vec<Vec<WrappedEdge>> = vec![vec![]; commits.len()];
+    let mut last_commit_y = Vec::new();
+    let mut detours = Vec::new();
 
-    // Draw first-parent lines before selecting columns for merge edges.
+    // Draw first-parent lines and direct merges before routing any detours.
     for commit in commits {
-        let (pos_x, pos_y) = commit_pos_map[&commit.commit_hash];
         let hash = &commit.commit_hash;
-
-        for child_hash in repository.children_hash(hash) {
-            let child_pos = commit_pos_map[child_hash];
-            if commits[child_pos.1].parent_commit_hashes[0] == *hash {
-                draw_connection(
-                    &mut edges,
-                    (pos_x, pos_y),
-                    child_pos,
-                    child_pos.0,
-                    child_pos.0,
-                    hash,
-                );
-            }
+        let parent = commit_pos_map[hash];
+        let (pos_x, pos_y) = parent;
+        if pos_x >= last_commit_y.len() {
+            last_commit_y.resize(pos_x + 1, None);
         }
 
-        max_pos_x = max_pos_x.max(pos_x);
+        let mut blocked_children = Vec::new();
+        for child_hash in repository.children_hash(hash) {
+            let child = commit_pos_map[child_hash];
+            let line_x = if commits[child.1].parent_commit_hashes[0] == *hash {
+                child.0
+            } else if last_commit_y[pos_x].is_some_and(|y| y > child.1) {
+                // A reused column is either inherited from a first-parent child
+                // or reserved at the first merge. Only an intervening commit in
+                // that column can block a direct merge.
+                blocked_children.push(child);
+                continue;
+            } else {
+                pos_x
+            };
+            draw_connection(&mut edges, parent, child, line_x, line_x, hash);
+        }
+        last_commit_y[pos_x] = Some(pos_y);
+        if !blocked_children.is_empty() {
+            detours.push(MergeDetour {
+                parent,
+                children: blocked_children,
+            });
+        }
 
-        // draw down edge if has parent but parent not in the graph (when max_count is set)
+        // Extend the line below the last row when max_count excludes the first parent.
         if !commit.parent_commit_hashes.is_empty()
             && repository.commit(&commit.parent_commit_hashes[0]).is_none()
         {
@@ -348,40 +328,8 @@ fn calc_edges(
         }
     }
 
-    // Draw direct merges first so a detour cannot displace a chain of other merges.
-    let mut detours = Vec::new();
-    let mut last_commit_y = vec![None; max_pos_x + 1];
-    for commit in commits {
-        let hash = &commit.commit_hash;
-        let (pos_x, pos_y) = commit_pos_map[hash];
-        let mut blocked_children = Vec::new();
-
-        for child_hash in repository.children_hash(hash) {
-            let child_pos = commit_pos_map[child_hash];
-
-            if commits[child_pos.1].parent_commit_hashes[0] == *hash {
-                continue;
-            }
-
-            // A reused column is either inherited from a first-parent child
-            // or reserved at the first merge. Only an intervening commit in
-            // that column can block a direct merge.
-            if last_commit_y[pos_x].is_some_and(|y| y > child_pos.1) {
-                blocked_children.push(child_pos);
-            } else {
-                draw_connection(&mut edges, (pos_x, pos_y), child_pos, pos_x, pos_x, hash);
-            }
-        }
-        last_commit_y[pos_x] = Some(pos_y);
-        if !blocked_children.is_empty() {
-            detours.push(MergeDetour {
-                parent: (pos_x, pos_y),
-                children: blocked_children,
-            });
-        }
-    }
-
-    let commit_width = max_pos_x + 1;
+    let commit_width = last_commit_y.len();
+    let mut max_pos_x = commit_width.saturating_sub(1);
     let mut remaining = detours.as_slice();
     while let Some(last) = remaining.last() {
         // Detours are in parent row order. Walk up to find the whole group of
