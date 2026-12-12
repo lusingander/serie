@@ -2946,6 +2946,144 @@ fn complex_008() -> TestResult {
     Ok(())
 }
 
+#[rstest]
+#[case::open("open", false)]
+#[case::merged("merged", true)]
+fn complex_009(#[case] name: &str, #[case] merge_e: bool) -> TestResult {
+    // Branches a and d can share a column, leaving e's column free for b's detour.
+    let dir = tempfile::tempdir()?;
+    let repo_path = dir.path();
+    let git = &GitRepository::new(repo_path);
+
+    git.init();
+    git.commit("Initial commit", "2024-01-01");
+
+    git.checkout_b("a");
+    git.commit("Start a", "2024-01-02");
+
+    git.checkout("master");
+    git.checkout_b("b");
+    git.commit("Start b", "2024-01-03");
+
+    git.checkout("master");
+    git.merge(&["a"], "2024-01-04");
+    git.commit("Update main", "2024-01-05");
+
+    git.checkout("b");
+    git.checkout_b("c");
+    git.commit("Follow up on b", "2024-01-06");
+
+    git.checkout("master");
+    git.checkout_b("d");
+    git.commit("Start d", "2024-01-07");
+
+    git.checkout("master");
+    git.merge(&["b"], "2024-01-08");
+
+    git.checkout_b("e");
+    git.commit("Start e", "2024-01-09");
+
+    git.checkout("master");
+    git.merge(&["c"], "2024-01-10");
+    git.merge(&["d"], "2024-01-11");
+    if merge_e {
+        git.merge(&["e"], "2024-01-12");
+    }
+
+    git.log();
+
+    let name = format!("complex_009_{name}");
+    let options = &[
+        GenerateGraphOption::new(
+            format!("{name}_chrono"),
+            git::SortCommit::Chronological,
+            graph::GraphStyle::Rounded,
+        ),
+        GenerateGraphOption::new(
+            format!("{name}_topo"),
+            git::SortCommit::Topological,
+            graph::GraphStyle::Rounded,
+        ),
+    ];
+
+    copy_git_dir(repo_path, &name);
+
+    assert_graph_snapshots(repo_path, options);
+
+    Ok(())
+}
+
+#[test]
+fn complex_010() -> TestResult {
+    // Always choosing the last column to become vacant would widen a's detour.
+    let dir = tempfile::tempdir()?;
+    let repo_path = dir.path();
+    let git = &GitRepository::new(repo_path);
+
+    git.init();
+    git.commit("Initial commit", "2024-01-01");
+
+    git.checkout_b("a");
+    git.commit("Start a", "2024-01-02");
+
+    git.checkout("master");
+    git.checkout_b("b");
+    git.commit("Start b", "2024-01-03");
+
+    git.checkout("a");
+    git.checkout_b("c");
+    git.commit("Follow up on a", "2024-01-04");
+
+    git.checkout("master");
+    git.merge(&["b"], "2024-01-05");
+
+    git.checkout("c");
+    git.commit("Continue c", "2024-01-06");
+
+    git.checkout("master");
+    git.merge(&["a"], "2024-01-07");
+
+    git.checkout("c");
+    git.checkout_b("d");
+    git.commit("Follow up on c", "2024-01-08");
+
+    git.checkout("master");
+    git.checkout_b("e");
+    git.commit("Start e", "2024-01-09");
+
+    git.checkout("master");
+    git.merge(&["c"], "2024-01-10");
+
+    git.checkout_b("f");
+    git.commit("Start f", "2024-01-11");
+
+    git.checkout("master");
+    git.merge(&["f"], "2024-01-12");
+    git.merge(&["d"], "2024-01-13");
+    git.merge(&["e"], "2024-01-14");
+
+    git.log();
+
+    let options = &[
+        GenerateGraphOption::new(
+            "complex_010_chrono",
+            git::SortCommit::Chronological,
+            graph::GraphStyle::Rounded,
+        ),
+        GenerateGraphOption::new(
+            "complex_010_topo",
+            git::SortCommit::Topological,
+            graph::GraphStyle::Rounded,
+        ),
+    ];
+
+    copy_git_dir(repo_path, "complex_010");
+
+    assert_graph_snapshots(repo_path, options);
+
+    Ok(())
+}
+
 #[test]
 fn primary_branch_001() -> TestResult {
     let dir = tempfile::tempdir()?;
