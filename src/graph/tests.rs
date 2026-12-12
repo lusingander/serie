@@ -715,6 +715,138 @@ fn branch_009(#[case] name: &str, #[case] merge_order: &[&str]) -> TestResult {
     Ok(())
 }
 
+#[rstest]
+#[case::open("open", false)]
+#[case::merged("merged", true)]
+fn branch_010(#[case] name: &str, #[case] merge_d: bool) -> TestResult {
+    // Only two branches overlap at a time. Branches a and d can share a column, as can b and c.
+    let dir = tempfile::tempdir()?;
+    let repo_path = dir.path();
+    let git = &GitRepository::new(repo_path);
+
+    git.init();
+    git.commit("Initial commit", "2024-01-01");
+
+    git.checkout_b("a");
+    git.commit("Start a", "2024-01-02");
+
+    git.checkout("master");
+    git.checkout_b("b");
+    git.commit("Start b", "2024-01-03");
+
+    git.checkout("master");
+    git.merge(&["b"], "2024-01-04");
+    git.checkout_b("c");
+    git.commit("Start c", "2024-01-05");
+
+    git.checkout("master");
+    git.merge(&["a"], "2024-01-06");
+    git.checkout_b("d");
+    git.commit("Start d", "2024-01-07");
+
+    git.checkout("master");
+    git.merge(&["c"], "2024-01-08");
+    if merge_d {
+        git.merge(&["d"], "2024-01-09");
+    }
+
+    git.log();
+
+    let name = format!("branch_010_{name}");
+    let mut options = vec![
+        GenerateGraphOption::new(
+            format!("{name}_chrono"),
+            git::SortCommit::Chronological,
+            graph::GraphStyle::Rounded,
+        ),
+        GenerateGraphOption::new(
+            format!("{name}_topo"),
+            git::SortCommit::Topological,
+            graph::GraphStyle::Rounded,
+        ),
+    ];
+    if merge_d {
+        // The merge of a is visible but its second parent is outside the loaded history.
+        options.push(
+            GenerateGraphOption::new(
+                format!("{name}_chrono_max_count_7"),
+                git::SortCommit::Chronological,
+                graph::GraphStyle::Rounded,
+            )
+            .with_max_count(7),
+        );
+    }
+
+    copy_git_dir(repo_path, &name);
+
+    assert_graph_snapshots(repo_path, &options);
+
+    Ok(())
+}
+
+#[test]
+fn branch_011() -> TestResult {
+    // Pairs of branches replace each other after an intervening commit on master.
+    let dir = tempfile::tempdir()?;
+    let repo_path = dir.path();
+    let git = &GitRepository::new(repo_path);
+    let mut date = date(2024, 1, 1);
+    let mut next_date = || {
+        let result = date.to_string();
+        date = date.checked_add(1.day()).unwrap();
+        result
+    };
+
+    git.init();
+    git.commit("Initial commit", &next_date());
+
+    for branch in ["a", "b", "c", "d"] {
+        git.checkout("master");
+        git.checkout_b(branch);
+        git.commit(&format!("Start {branch}"), &next_date());
+    }
+
+    for (merged, started) in [(["c", "d"], ["e", "f"]), (["a", "b"], ["g", "h"])] {
+        git.checkout("master");
+        for branch in merged {
+            git.merge(&[branch], &next_date());
+        }
+        git.commit("Update main", &next_date());
+
+        for branch in started {
+            git.checkout("master");
+            git.checkout_b(branch);
+            git.commit(&format!("Start {branch}"), &next_date());
+        }
+    }
+
+    git.checkout("master");
+    for branch in ["e", "f", "g", "h"] {
+        git.merge(&[branch], &next_date());
+    }
+
+    git.log();
+
+    let options = &[
+        GenerateGraphOption::new(
+            "branch_011_chrono",
+            git::SortCommit::Chronological,
+            graph::GraphStyle::Rounded,
+        ),
+        GenerateGraphOption::new(
+            "branch_011_topo",
+            git::SortCommit::Topological,
+            graph::GraphStyle::Rounded,
+        ),
+    ];
+
+    copy_git_dir(repo_path, "branch_011");
+
+    assert_graph_snapshots(repo_path, options);
+
+    Ok(())
+}
+
 #[test]
 fn merge_001() -> TestResult {
     let dir = tempfile::tempdir()?;
@@ -2492,6 +2624,67 @@ fn complex_005() -> TestResult {
     ];
 
     copy_git_dir(repo_path, "complex_005");
+
+    assert_graph_snapshots(repo_path, options);
+
+    Ok(())
+}
+
+#[test]
+fn complex_006() -> TestResult {
+    // Reusing f's column for a can force the merge of c to detour around d in a new column.
+    let dir = tempfile::tempdir()?;
+    let repo_path = dir.path();
+    let git = &GitRepository::new(repo_path);
+
+    git.init();
+    git.commit("Initial commit", "2024-01-01");
+
+    git.checkout_b("a");
+    git.commit("Start a", "2024-01-02");
+
+    git.checkout("master");
+    git.checkout_b("b");
+    git.commit("Start b", "2024-01-03");
+
+    git.checkout("master");
+    git.merge(&["b"], "2024-01-04");
+    git.checkout_b("c");
+    git.commit("Start c", "2024-01-05");
+    git.checkout_b("d");
+    git.commit("Follow up on c", "2024-01-06");
+
+    git.checkout("master");
+    git.merge(&["a"], "2024-01-07");
+    git.checkout_b("e");
+    git.commit("Start e", "2024-01-08");
+
+    git.checkout("master");
+    git.merge(&["c"], "2024-01-09");
+    git.checkout_b("f");
+    git.commit("Start f", "2024-01-10");
+
+    git.checkout("master");
+    git.merge(&["d"], "2024-01-11");
+    git.merge(&["f"], "2024-01-12");
+    git.merge(&["e"], "2024-01-13");
+
+    git.log();
+
+    let options = &[
+        GenerateGraphOption::new(
+            "complex_006_chrono",
+            git::SortCommit::Chronological,
+            graph::GraphStyle::Rounded,
+        ),
+        GenerateGraphOption::new(
+            "complex_006_topo",
+            git::SortCommit::Topological,
+            graph::GraphStyle::Rounded,
+        ),
+    ];
+
+    copy_git_dir(repo_path, "complex_006");
 
     assert_graph_snapshots(repo_path, options);
 
