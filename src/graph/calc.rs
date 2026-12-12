@@ -87,7 +87,6 @@ fn find_primary_branch_tip<'a>(
 }
 
 fn primary_branch_spine<'a>(
-    commits: &[&'a Commit],
     repository: &'a Repository,
     primary_branch: Option<&str>,
 ) -> (FxHashSet<&'a CommitHash>, Option<String>) {
@@ -95,24 +94,25 @@ fn primary_branch_spine<'a>(
         return (FxHashSet::default(), None);
     };
 
-    let Some(tip) = find_primary_branch_tip(repository, branch) else {
+    let Some(tip_hash) = find_primary_branch_tip(repository, branch) else {
         let msg = format!("Primary branch '{branch}' could not be resolved");
         return (FxHashSet::default(), Some(msg));
     };
 
-    if !commits.iter().any(|c| &c.commit_hash == tip) {
+    let Some(tip) = repository.commit(tip_hash) else {
         let msg = format!("Primary branch '{branch}' tip is not included in the loaded commits");
         return (FxHashSet::default(), Some(msg));
-    }
+    };
 
     let mut spine = FxHashSet::default();
     let mut current = Some(tip);
 
-    while let Some(hash) = current {
-        spine.insert(hash);
-        current = repository
-            .commit(hash)
-            .and_then(|commit| commit.parent_commit_hashes.first());
+    while let Some(commit) = current {
+        spine.insert(&commit.commit_hash);
+        current = commit
+            .parent_commit_hashes
+            .first()
+            .and_then(|parent| repository.commit(parent));
     }
 
     (spine, None)
@@ -124,7 +124,7 @@ fn calc_commit_positions<'a>(
     primary_branch: Option<&str>,
 ) -> (CommitPosMap<'a>, Option<String>) {
     let mut commit_pos_map: CommitPosMap = FxHashMap::default();
-    let (primary_spine, warning) = primary_branch_spine(commits, repository, primary_branch);
+    let (primary_spine, warning) = primary_branch_spine(repository, primary_branch);
     let min_col = usize::from(!primary_spine.is_empty());
     let mut commit_line_state: Vec<Option<&CommitHash>> = vec![None; min_col];
     let mut detour_columns: FxHashMap<usize, &Commit> = FxHashMap::default();
@@ -166,16 +166,23 @@ fn calc_commit_positions<'a>(
             0
         } else if let Some(x) = inherited_x {
             x
-        } else if children.is_empty() {
-            first_vacant_line(&commit_line_state, min_col).unwrap_or(commit_line_state.len())
         } else {
-            // A merged tip can only reuse a column that was free at its first merge.
-            commit_line_state
-                .iter()
-                .position(|&line| line == Some(hash))
+            // Unmerged tips can take any vacancy. Merged tips can only reuse
+            // a column reserved for them at their first merge.
+            let slot = if children.is_empty() {
+                None
+            } else {
+                Some(hash)
+            };
+            (min_col..commit_line_state.len())
+                .find(|&x| commit_line_state[x] == slot)
                 .unwrap_or(commit_line_state.len())
         };
-        add_commit_line(commit, &mut commit_line_state, pos_x);
+        if pos_x == commit_line_state.len() {
+            commit_line_state.push(Some(hash));
+        } else {
+            commit_line_state[pos_x] = Some(hash);
+        }
 
         // Stop protecting a detour once it reaches its parent or a tip takes its column.
         detour_columns
@@ -188,10 +195,7 @@ fn calc_commit_positions<'a>(
                 continue;
             };
             let children = repository.children_hash(parent);
-            if children
-                .iter()
-                .any(|child| commit_pos_map.contains_key(child))
-            {
+            if children.first() != Some(hash) {
                 continue;
             }
             let mut vacant =
@@ -222,25 +226,6 @@ fn calc_commit_positions<'a>(
     }
 
     (commit_pos_map, warning)
-}
-
-fn first_vacant_line(commit_line_state: &[Option<&CommitHash>], min_col: usize) -> Option<usize> {
-    commit_line_state
-        .iter()
-        .enumerate()
-        .skip(min_col)
-        .find_map(|(x, line)| line.is_none().then_some(x))
-}
-
-fn add_commit_line<'a>(
-    commit: &'a Commit,
-    commit_line_state: &mut Vec<Option<&'a CommitHash>>,
-    pos_x: usize,
-) {
-    if commit_line_state.len() <= pos_x {
-        commit_line_state.resize(pos_x + 1, None);
-    }
-    commit_line_state[pos_x] = Some(&commit.commit_hash);
 }
 
 #[derive(Debug, Clone)]
@@ -318,14 +303,16 @@ fn calc_edges(
             });
         }
 
-        // Extend the line below the last row when max_count excludes the first parent.
-        if !commit.parent_commit_hashes.is_empty()
-            && repository.commit(&commit.parent_commit_hashes[0]).is_none()
+        // Continue to the bottom when max_count excludes the first parent.
+        if commit
+            .parent_commit_hashes
+            .first()
+            .is_some_and(|parent| !commit_pos_map.contains_key(parent))
         {
             edges[pos_y].push(WrappedEdge::new(EdgeType::Down, pos_x, pos_x, hash));
-            ((pos_y + 1)..commits.len()).for_each(|y| {
-                edges[y].push(WrappedEdge::new(EdgeType::Vertical, pos_x, pos_x, hash));
-            });
+            for row in &mut edges[(pos_y + 1)..] {
+                row.push(WrappedEdge::new(EdgeType::Vertical, pos_x, pos_x, hash));
+            }
         }
     }
 
