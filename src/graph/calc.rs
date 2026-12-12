@@ -326,65 +326,60 @@ fn calc_edges(
         }
     }
 
-    // Check every merge edge for overlaps, including edges whose endpoints share a column.
+    // Draw direct merges first so a detour cannot displace a chain of other merges.
+    let mut detours = Vec::new();
     for commit in commits {
-        let (pos_x, pos_y) = commit_pos_map[&commit.commit_hash];
         let hash = &commit.commit_hash;
+        let (pos_x, pos_y) = commit_pos_map[hash];
 
         for child_hash in repository.children_hash(hash) {
-            let (child_pos_x, child_pos_y) = commit_pos_map[child_hash];
+            let child_pos = commit_pos_map[child_hash];
 
-            if commits[child_pos_y].parent_commit_hashes[0] == *hash {
+            if commits[child_pos.1].parent_commit_hashes[0] == *hash {
                 continue;
             }
 
-            let mut occupied_columns = vec![false; max_pos_x + 2];
-            for commit in &commits[(child_pos_y + 1)..pos_y] {
-                occupied_columns[commit_pos_map[&commit.commit_hash].0] = true;
-            }
-            // At the endpoints, only vertical segments facing the interval overlap.
-            for (y, row_edges) in (child_pos_y..=pos_y).zip(&edges[child_pos_y..=pos_y]) {
-                for edge in row_edges {
-                    let overlaps = match edge.edge.edge_type {
-                        EdgeType::Vertical => true,
-                        EdgeType::Up | EdgeType::LeftBottom | EdgeType::RightBottom => {
-                            y > child_pos_y
-                        }
-                        EdgeType::Down | EdgeType::LeftTop | EdgeType::RightTop => y < pos_y,
-                        _ => false,
-                    };
-                    if edge.edge_parent_hash != hash && overlaps {
-                        occupied_columns[edge.edge.pos_x] = true;
-                    }
-                }
-            }
-
-            let line_pos_x = if occupied_columns[pos_x] {
-                // Prefer an existing column, then the shortest connection on either side.
-                (0..occupied_columns.len())
-                    .filter(|&x| !occupied_columns[x])
-                    .min_by_key(|&x| {
-                        (
-                            x > max_pos_x,
-                            x.abs_diff(pos_x) + x.abs_diff(child_pos_x),
-                            x,
-                        )
-                    })
-                    .unwrap()
+            if occupied_columns(commit_pos_map, commits, &edges, pos_y, child_pos.1)
+                .any(|x| x == pos_x)
+            {
+                detours.push(((pos_x, pos_y), child_pos));
             } else {
-                pos_x
-            };
-
-            draw_connection(
-                &mut edges,
-                (pos_x, pos_y),
-                (child_pos_x, child_pos_y),
-                line_pos_x,
-                pos_x,
-                hash,
-            );
-            max_pos_x = max_pos_x.max(line_pos_x);
+                draw_connection(&mut edges, (pos_x, pos_y), child_pos, pos_x, pos_x, hash);
+            }
         }
+    }
+
+    for (parent_pos, child_pos) in detours {
+        let (pos_x, pos_y) = parent_pos;
+        let (child_pos_x, child_pos_y) = child_pos;
+
+        // Include all direct merges and any detours already drawn.
+        let mut occupied = vec![false; max_pos_x + 2];
+        for x in occupied_columns(commit_pos_map, commits, &edges, pos_y, child_pos_y) {
+            occupied[x] = true;
+        }
+
+        // Prefer an existing column, then the shortest connection on either side.
+        let line_pos_x = (0..occupied.len())
+            .filter(|&x| !occupied[x])
+            .min_by_key(|&x| {
+                (
+                    x > max_pos_x,
+                    x.abs_diff(pos_x) + x.abs_diff(child_pos_x),
+                    x,
+                )
+            })
+            .unwrap();
+
+        draw_connection(
+            &mut edges,
+            parent_pos,
+            child_pos,
+            line_pos_x,
+            pos_x,
+            &commits[pos_y].commit_hash,
+        );
+        max_pos_x = max_pos_x.max(line_pos_x);
     }
 
     let edges: Vec<Vec<Edge>> = edges
@@ -398,6 +393,32 @@ fn calc_edges(
         .collect();
 
     (edges, max_pos_x)
+}
+
+fn occupied_columns<'a>(
+    commit_pos_map: &'a CommitPosMap<'a>,
+    commits: &'a [&'a Commit],
+    edges: &'a [Vec<WrappedEdge<'a>>],
+    parent_y: usize,
+    child_y: usize,
+) -> impl Iterator<Item = usize> + 'a {
+    let parent_hash = &commits[parent_y].commit_hash;
+    let commit_columns = commits[(child_y + 1)..parent_y]
+        .iter()
+        .map(|commit| commit_pos_map[&commit.commit_hash].0);
+    let edge_columns = (child_y..=parent_y).flat_map(move |y| {
+        edges[y].iter().filter_map(move |edge| {
+            // At the endpoints, only vertical segments facing the interval overlap.
+            let overlaps = match edge.edge.edge_type {
+                EdgeType::Vertical => true,
+                EdgeType::Up | EdgeType::LeftBottom | EdgeType::RightBottom => y > child_y,
+                EdgeType::Down | EdgeType::LeftTop | EdgeType::RightTop => y < parent_y,
+                _ => false,
+            };
+            (overlaps && edge.edge_parent_hash != parent_hash).then_some(edge.edge.pos_x)
+        })
+    });
+    commit_columns.chain(edge_columns)
 }
 
 fn draw_connection<'a>(
