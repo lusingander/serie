@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::{cmp::Reverse, collections::BTreeMap};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -417,46 +417,62 @@ fn detour_columns(
     edges: &[Vec<WrappedEdge>],
 ) -> Vec<usize> {
     let mut occupied = Vec::new();
-    let mut assign = |detour: &MergeDetour, spans: &mut Vec<Range<usize>>| {
-        let (parent_x, parent_y) = detour.parent;
-        let (child_x, child_y) = detour.top_child();
-        occupied.clear();
-        occupied.resize(spans.len(), false);
-        for x in occupied_columns(commit_pos_map, commits, edges, parent_y, child_y) {
-            occupied[x] = true;
-        }
+    let mut assign = |order: &[usize]| {
+        let mut spans = vec![BTreeMap::new(); commit_width];
+        let mut columns = vec![0; group.len()];
+        for &i in order {
+            let (parent_x, parent_y) = group[i].parent;
+            let (child_x, child_y) = group[i].top_child();
+            occupied.clear();
+            occupied.resize(spans.len(), false);
+            for x in occupied_columns(commit_pos_map, commits, edges, parent_y, child_y) {
+                occupied[x] = true;
+            }
 
-        // In either parent row order, checking the last span in each column suffices.
-        // Spans that just meet at an endpoint can share the column.
-        let line_x = (0..spans.len())
-            .filter(|&x| !occupied[x] && (spans[x].end <= child_y || parent_y <= spans[x].start))
-            .min_by_key(|&x| (x.abs_diff(parent_x) + x.abs_diff(child_x), x))
-            .unwrap_or(spans.len());
-        if line_x == spans.len() {
-            spans.push(0..0);
+            // Spans in a column are disjoint. Check the last one starting before
+            // this parent, even when detours are assigned out of row order.
+            let line_x = (0..spans.len())
+                .filter(|&x| !occupied[x])
+                .filter(|&x| {
+                    spans[x]
+                        .range(..parent_y)
+                        .next_back()
+                        .is_none_or(|(_, &end)| end <= child_y)
+                })
+                .min_by_key(|&x| (x.abs_diff(parent_x) + x.abs_diff(child_x), x))
+                .unwrap_or(spans.len());
+            if line_x == spans.len() {
+                spans.push(BTreeMap::new());
+            }
+            spans[line_x].insert(child_y, parent_y);
+            columns[i] = line_x;
         }
-        spans[line_x] = child_y..parent_y;
-        line_x
+        (spans.len(), columns)
     };
 
-    let mut spans = vec![0..0; commit_width];
-    let columns = group.iter().map(|d| assign(d, &mut spans)).collect();
-
-    // Trying the opposite order can free a column for a more constrained detour.
-    // Keep the original order on ties.
-    if spans.len() > commit_width && group.len() > 1 {
-        let mut reverse_spans = vec![0..0; commit_width];
-        let mut reverse_columns: Vec<_> = group
-            .iter()
-            .rev()
-            .map(|d| assign(d, &mut reverse_spans))
-            .collect();
-        if reverse_spans.len() < spans.len() {
-            reverse_columns.reverse();
-            return reverse_columns;
+    let mut order: Vec<_> = (0..group.len()).collect();
+    let mut best = assign(&order);
+    if best.0 > commit_width && group.len() > 1 {
+        order.reverse();
+        let reverse = assign(&order);
+        if reverse.0 < best.0 {
+            best = reverse;
         }
     }
-    columns
+
+    // Both parent orders can split a column needed by a longer connection.
+    // Give the longest spans first choice, keeping the earlier plans on ties.
+    if best.0 > commit_width && group.len() > 2 {
+        order.sort_unstable_by_key(|&i| {
+            let detour = &group[i];
+            (Reverse(detour.parent.1 - detour.top_child().1), i)
+        });
+        let longest_first = assign(&order);
+        if longest_first.0 < best.0 {
+            best = longest_first;
+        }
+    }
+    best.1
 }
 
 fn occupied_columns<'a>(
