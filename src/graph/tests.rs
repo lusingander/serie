@@ -1845,6 +1845,83 @@ fn merge_015(#[case] name: &str, #[case] extra_branches: bool) -> TestResult {
     Ok(())
 }
 
+#[rstest]
+#[case::short("short", false)]
+#[case::wide("wide", true)]
+fn merge_016(#[case] name: &str, #[case] extra_branches: bool) -> TestResult {
+    // The sync into c can use b's column even with other merges between b and a.
+    let dir = tempfile::tempdir()?;
+    let repo_path = dir.path();
+    let git = &GitRepository::new(repo_path);
+
+    git.init();
+    git.commit("Initial commit", "2024-01-01");
+
+    git.checkout_b("a");
+    git.commit("Start a", "2024-01-02");
+    git.checkout("master");
+    git.checkout_b("b");
+    git.commit("Start b", "2024-01-03");
+    git.checkout("master");
+    git.checkout_b("c");
+    git.commit("Start c", "2024-01-04");
+
+    if extra_branches {
+        for (branch, date) in [
+            ("g", "2024-01-05"),
+            ("h", "2024-01-06"),
+            ("i", "2024-01-07"),
+        ] {
+            git.checkout("master");
+            git.checkout_b(branch);
+            git.commit(&format!("Start {branch}"), date);
+        }
+    }
+
+    git.checkout("master");
+    git.merge(&["b"], "2024-01-08");
+    git.checkout("c");
+    git.merge(&["master"], "2024-01-09");
+
+    git.checkout("master");
+    if extra_branches {
+        git.merge(&["g"], "2024-01-10");
+        git.merge(&["h"], "2024-01-11");
+        git.merge(&["i"], "2024-01-12");
+    }
+    git.merge(&["a"], "2024-01-13");
+    git.checkout_b("d");
+    git.commit("Start d", "2024-01-14");
+
+    git.checkout("master");
+    git.merge(&["c"], "2024-01-15");
+    git.checkout_b("e");
+    git.commit("Start e", "2024-01-16");
+    git.checkout("master");
+    git.checkout_b("f");
+    git.commit("Start f", "2024-01-17");
+
+    git.checkout("master");
+    git.merge(&["d"], "2024-01-18");
+    git.merge(&["e"], "2024-01-19");
+    git.merge(&["f"], "2024-01-20");
+
+    git.log();
+
+    let name = format!("merge_016_{name}_topo");
+    let options = &[GenerateGraphOption::new(
+        &name,
+        git::SortCommit::Topological,
+        graph::GraphStyle::Rounded,
+    )];
+
+    copy_git_dir(repo_path, &name);
+
+    assert_graph_snapshots(repo_path, options);
+
+    Ok(())
+}
+
 #[test]
 fn stash_001() -> TestResult {
     // Test case for multiple stashes, the most recent commit is normal commit
