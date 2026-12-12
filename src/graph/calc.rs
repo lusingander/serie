@@ -350,6 +350,7 @@ fn calc_edges(
 
     // Draw direct merges first so a detour cannot displace a chain of other merges.
     let mut detours = Vec::new();
+    let mut last_commit_y = vec![None; max_pos_x + 1];
     for commit in commits {
         let hash = &commit.commit_hash;
         let (pos_x, pos_y) = commit_pos_map[hash];
@@ -362,14 +363,16 @@ fn calc_edges(
                 continue;
             }
 
-            if occupied_columns(commit_pos_map, commits, &edges, pos_y, child_pos.1)
-                .any(|x| x == pos_x)
-            {
+            // A reused column is either inherited from a first-parent child
+            // or reserved at the first merge. Only an intervening commit in
+            // that column can block a direct merge.
+            if last_commit_y[pos_x].is_some_and(|y| y > child_pos.1) {
                 blocked_children.push(child_pos);
             } else {
                 draw_connection(&mut edges, (pos_x, pos_y), child_pos, pos_x, pos_x, hash);
             }
         }
+        last_commit_y[pos_x] = Some(pos_y);
         if !blocked_children.is_empty() {
             detours.push(MergeDetour {
                 parent: (pos_x, pos_y),
