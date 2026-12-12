@@ -265,13 +265,14 @@ impl<'a> WrappedEdge<'a> {
 
 struct MergeDetour {
     parent: (usize, usize),
+    // Filtering the repository's children preserves display order, topmost first.
     children: Vec<(usize, usize)>,
 }
 
 impl MergeDetour {
     // A column that works for the longest connection also works for all shorter ones.
     fn top_child(&self) -> (usize, usize) {
-        *self.children.iter().min_by_key(|&&(_, y)| y).unwrap()
+        self.children[0]
     }
 }
 
@@ -307,7 +308,7 @@ fn calc_edges(
             } else {
                 pos_x
             };
-            draw_connection(&mut edges, parent, child, line_x, line_x, hash);
+            draw_connections(&mut edges, parent, &[child], line_x, line_x, hash);
         }
         last_commit_y[pos_x] = Some(pos_y);
         if !blocked_children.is_empty() {
@@ -346,16 +347,14 @@ fn calc_edges(
         let columns = detour_columns(group, commit_width, commit_pos_map, commits, &edges);
         for (detour, line_x) in group.iter().zip(columns) {
             let (parent_x, parent_y) = detour.parent;
-            for &child in &detour.children {
-                draw_connection(
-                    &mut edges,
-                    detour.parent,
-                    child,
-                    line_x,
-                    parent_x,
-                    &commits[parent_y].commit_hash,
-                );
-            }
+            draw_connections(
+                &mut edges,
+                detour.parent,
+                &detour.children,
+                line_x,
+                parent_x,
+                &commits[parent_y].commit_hash,
+            );
             max_pos_x = max_pos_x.max(line_x);
         }
     }
@@ -478,33 +477,18 @@ fn occupied_columns<'a>(
     commit_columns.chain(edge_columns)
 }
 
-fn draw_connection<'a>(
+fn draw_connections<'a>(
     edges: &mut [Vec<WrappedEdge<'a>>],
-    (parent_x, parent_y): (usize, usize),
-    (child_x, child_y): (usize, usize),
+    parent: (usize, usize),
+    children: &[(usize, usize)],
     line_x: usize,
     color_x: usize,
     parent_hash: &'a CommitHash,
 ) {
-    for (y, x, straight, left_corner, right_corner) in [
-        (
-            parent_y,
-            parent_x,
-            EdgeType::Up,
-            EdgeType::LeftBottom,
-            EdgeType::RightBottom,
-        ),
-        (
-            child_y,
-            child_x,
-            EdgeType::Down,
-            EdgeType::LeftTop,
-            EdgeType::RightTop,
-        ),
-    ] {
+    let mut draw_endpoint = |(x, y): (usize, usize), straight, left_corner, right_corner| {
         if line_x == x {
             edges[y].push(WrappedEdge::new(straight, x, color_x, parent_hash));
-            continue;
+            return;
         }
         let (side, corner) = if line_x < x {
             (EdgeType::Left, left_corner)
@@ -521,9 +505,21 @@ fn draw_connection<'a>(
             ));
         }
         edges[y].push(WrappedEdge::new(corner, line_x, color_x, parent_hash));
+    };
+
+    draw_endpoint(
+        parent,
+        EdgeType::Up,
+        EdgeType::LeftBottom,
+        EdgeType::RightBottom,
+    );
+    for &child in children {
+        draw_endpoint(child, EdgeType::Down, EdgeType::LeftTop, EdgeType::RightTop);
     }
 
-    for row_edges in &mut edges[(child_y + 1)..parent_y] {
+    // All children join the same vertical line from the topmost child to the parent.
+    let top_y = children[0].1;
+    for row_edges in &mut edges[(top_y + 1)..parent.1] {
         row_edges.push(WrappedEdge::new(
             EdgeType::Vertical,
             line_x,
