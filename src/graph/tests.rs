@@ -2899,8 +2899,10 @@ fn complex_006() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn complex_007() -> TestResult {
+#[rstest]
+#[case::standalone("complex_007", false)]
+#[case::wider_history("complex_007_wider", true)]
+fn complex_007(#[case] name: &str, #[case] extra_branches: bool) -> TestResult {
     // Staggered syncs of master into a and d leave two disjoint detours.
     let dir = tempfile::tempdir()?;
     let repo_path = dir.path();
@@ -2944,22 +2946,43 @@ fn complex_007() -> TestResult {
     git.merge(&["e"], "2024-01-14");
     git.merge(&["d"], "2024-01-15");
 
+    if extra_branches {
+        // A wider group of unrelated branches should leave the earlier detours unchanged.
+        git.commit("Update main", "2024-01-16");
+        let mut date = date(2024, 1, 17);
+        let mut next_date = || {
+            let result = date.to_string();
+            date = date.checked_add(1.day()).unwrap();
+            result
+        };
+        let branches = ["f", "g", "h", "i", "j"];
+        for branch in branches {
+            git.checkout("master");
+            git.checkout_b(branch);
+            git.commit(&format!("Start {branch}"), &next_date());
+        }
+        git.checkout("master");
+        for branch in branches {
+            git.merge(&[branch], &next_date());
+        }
+    }
+
     git.log();
 
     let options = &[
         GenerateGraphOption::new(
-            "complex_007_chrono",
+            format!("{name}_chrono"),
             git::SortCommit::Chronological,
             graph::GraphStyle::Rounded,
         ),
         GenerateGraphOption::new(
-            "complex_007_topo",
+            format!("{name}_topo"),
             git::SortCommit::Topological,
             graph::GraphStyle::Rounded,
         ),
     ];
 
-    copy_git_dir(repo_path, "complex_007");
+    copy_git_dir(repo_path, name);
 
     assert_graph_snapshots(repo_path, options);
 
