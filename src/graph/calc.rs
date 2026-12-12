@@ -122,111 +122,87 @@ fn calc_commit_positions<'a>(
     primary_branch: Option<&str>,
 ) -> (CommitPosMap<'a>, Option<String>) {
     let mut commit_pos_map: CommitPosMap = FxHashMap::default();
-    let mut commit_line_state: Vec<Option<&CommitHash>> = Vec::new();
-    let mut line_last_occupied_pos_y: Vec<usize> = Vec::new();
     let (primary_spine, warning) = primary_branch_spine(commits, repository, primary_branch);
-    let has_visible_primary = !primary_spine.is_empty();
-    let min_col = if has_visible_primary { 1 } else { 0 };
+    let min_col = usize::from(!primary_spine.is_empty());
+    let mut commit_line_state: Vec<Option<&CommitHash>> = vec![None; min_col];
     let mut first_parent_children = Vec::new();
 
+    let is_first_parent_of = |parent: &CommitHash, child: &CommitHash| {
+        repository
+            .commit(child)
+            .and_then(|child| child.parent_commit_hashes.first())
+            == Some(parent)
+    };
+
     for (pos_y, commit) in commits.iter().enumerate() {
-        let is_primary = primary_spine.contains(&commit.commit_hash);
-        let children = repository.children_hash(&commit.commit_hash);
+        let hash = &commit.commit_hash;
+        let is_primary = primary_spine.contains(hash);
+        let children = repository.children_hash(hash);
         first_parent_children.clear();
-        first_parent_children.extend(children.iter().filter(|child_hash| {
-            repository
-                .commit(child_hash)
-                .and_then(|child| child.parent_commit_hashes.first())
-                == Some(&commit.commit_hash)
-        }));
+        first_parent_children.extend(
+            children
+                .iter()
+                .filter(|child| is_first_parent_of(hash, child)),
+        );
 
-        if first_parent_children.is_empty() {
-            let merge_child_pos_y = children.iter().map(|hash| commit_pos_map[hash].1).min();
-
+        let pos_x = if first_parent_children.is_empty() {
             let pos_x = if is_primary {
-                // For a primary spine commit with no first-parent children (i.e. tip of primary branch),
-                // verify that column 0 is vacant and doesn't overlap an active merge line before assigning it.
-                let col_0_vacant = commit_line_state.first().is_none_or(|c| c.is_none());
-                let col_0_no_overlap = merge_child_pos_y.is_none_or(|child_y| {
-                    line_last_occupied_pos_y.first().copied().unwrap_or(0) <= child_y
-                });
-                if col_0_vacant && col_0_no_overlap {
-                    0
-                } else {
-                    get_first_vacant_line(
-                        &commit_line_state,
-                        &line_last_occupied_pos_y,
-                        merge_child_pos_y,
-                        min_col,
-                    )
-                }
+                0
+            } else if children.is_empty() {
+                first_vacant_line(&commit_line_state, min_col).unwrap_or(commit_line_state.len())
             } else {
-                get_first_vacant_line(
-                    &commit_line_state,
-                    &line_last_occupied_pos_y,
-                    merge_child_pos_y,
-                    min_col,
-                )
+                // A merged tip can only reuse a column that was free at its first merge.
+                commit_line_state
+                    .iter()
+                    .position(|&line| line == Some(hash))
+                    .unwrap_or(commit_line_state.len())
             };
             add_commit_line(commit, &mut commit_line_state, pos_x);
-            commit_pos_map.insert(&commit.commit_hash, (pos_x, pos_y));
-            occupy_line(&mut line_last_occupied_pos_y, pos_x, pos_y);
+            pos_x
         } else {
-            let mut pos_x =
-                update_commit_line(commit, &mut commit_line_state, &first_parent_children);
+            let pos_x = update_commit_line(commit, &mut commit_line_state, &first_parent_children);
 
-            // If this is a primary spine commit and update_commit_line placed it in a column > 0
-            // (e.g. because first-parent children were on non-zero columns), properly relocate
-            // the state line to column 0 if vacant to keep commit_line_state and commit_pos_map synchronized.
-            if is_primary && pos_x != 0 && commit_line_state.first().is_none_or(|c| c.is_none()) {
+            // The primary tip can have first-parent children on other branches.
+            if is_primary && pos_x != 0 {
                 commit_line_state[pos_x] = None;
-                if commit_line_state.is_empty() {
-                    commit_line_state.push(Some(&commit.commit_hash));
-                } else {
-                    commit_line_state[0] = Some(&commit.commit_hash);
-                }
-                pos_x = 0;
+                commit_line_state[0] = Some(hash);
+                0
+            } else {
+                pos_x
             }
+        };
 
-            commit_pos_map.insert(&commit.commit_hash, (pos_x, pos_y));
-            for &child_hash in &first_parent_children {
-                let child_pos_x = commit_pos_map[child_hash].0;
-                occupy_line(&mut line_last_occupied_pos_y, child_pos_x, pos_y);
+        // Reserve a vacant column where a merged branch first appears on screen.
+        // Allocate new columns only at the tip to preserve the order of parallel branches.
+        for parent in commit.parent_commit_hashes.iter().skip(1) {
+            if repository.commit(parent).is_none() || primary_spine.contains(parent) {
+                continue;
             }
+            // Earlier merges already had a chance to reserve a column. A parent with
+            // first-parent children will inherit a column from those children instead.
+            if repository.children_hash(parent).iter().any(|child| {
+                commit_pos_map.contains_key(child) || is_first_parent_of(parent, child)
+            }) {
+                continue;
+            }
+            let Some(x) = first_vacant_line(&commit_line_state, min_col) else {
+                break;
+            };
+            commit_line_state[x] = Some(parent);
         }
+
+        commit_pos_map.insert(hash, (pos_x, pos_y));
     }
 
     (commit_pos_map, warning)
 }
 
-fn get_first_vacant_line(
-    commit_line_state: &[Option<&CommitHash>],
-    line_last_occupied_pos_y: &[usize],
-    merge_child_pos_y: Option<usize>,
-    min_col: usize,
-) -> usize {
+fn first_vacant_line(commit_line_state: &[Option<&CommitHash>], min_col: usize) -> Option<usize> {
     commit_line_state
         .iter()
         .enumerate()
         .skip(min_col)
-        .position(|(pos_x, commit)| {
-            // A line can be vacant in the current state while still containing an edge above
-            // this row. Reusing it for a merge edge that reaches above that edge would make two
-            // unrelated branches appear to be connected.
-            commit.is_none()
-                && merge_child_pos_y.is_none_or(|merge_child_pos_y| {
-                    line_last_occupied_pos_y.get(pos_x).copied().unwrap_or(0) <= merge_child_pos_y
-                })
-        })
-        .map(|pos_x| pos_x + min_col)
-        .unwrap_or_else(|| commit_line_state.len().max(min_col))
-}
-
-fn occupy_line(line_last_occupied_pos_y: &mut Vec<usize>, pos_x: usize, pos_y: usize) {
-    if line_last_occupied_pos_y.len() <= pos_x {
-        line_last_occupied_pos_y.resize(pos_x + 1, 0);
-    }
-    line_last_occupied_pos_y[pos_x] = pos_y;
+        .find_map(|(x, line)| line.is_none().then_some(x))
 }
 
 fn add_commit_line<'a>(
