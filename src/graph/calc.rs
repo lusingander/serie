@@ -429,23 +429,33 @@ fn detour_columns(
     commits: &[&Commit],
     edges: &[Vec<WrappedEdge>],
 ) -> Vec<usize> {
-    let mut occupied = Vec::new();
-    let mut assign = |order: &[usize]| {
+    // Commit positions and direct edges are the same for every routing order.
+    let mut blocked = Vec::with_capacity(group.len());
+    for detour in group {
+        let mut occupied = vec![false; commit_width];
+        for x in occupied_columns(
+            commit_pos_map,
+            commits,
+            edges,
+            detour.parent.1,
+            detour.top_child().1,
+        ) {
+            occupied[x] = true;
+        }
+        blocked.push(occupied);
+    }
+
+    let assign = |order: &[usize]| {
         let mut spans = vec![BTreeMap::new(); commit_width];
         let mut columns = vec![0; group.len()];
         for &i in order {
             let (parent_x, parent_y) = group[i].parent;
             let (child_x, child_y) = group[i].top_child();
-            occupied.clear();
-            occupied.resize(spans.len(), false);
-            for x in occupied_columns(commit_pos_map, commits, edges, parent_y, child_y) {
-                occupied[x] = true;
-            }
 
             // Spans in a column are disjoint. Check the last one starting before
             // this parent, even when detours are assigned out of row order.
             let line_x = (0..spans.len())
-                .filter(|&x| !occupied[x])
+                .filter(|&x| x >= commit_width || !blocked[i][x])
                 .filter(|&x| {
                     spans[x]
                         .range(..parent_y)
@@ -460,12 +470,15 @@ fn detour_columns(
             spans[line_x].insert(child_y, parent_y);
             columns[i] = line_x;
         }
-        (spans.len(), columns)
+        // Unrelated branches can make the graph wider than this group.
+        // Compare only the rightmost column the detours actually use.
+        let rightmost = columns.iter().copied().max().unwrap();
+        (rightmost, columns)
     };
 
     let mut order: Vec<_> = (0..group.len()).collect();
     let mut best = assign(&order);
-    if best.0 > commit_width && group.len() > 1 {
+    if group.len() > 1 {
         order.reverse();
         let reverse = assign(&order);
         if reverse.0 < best.0 {
@@ -475,7 +488,7 @@ fn detour_columns(
 
     // Both parent orders can split a column needed by a longer connection.
     // Give the longest spans first choice, keeping the earlier plans on ties.
-    if best.0 > commit_width && group.len() > 2 {
+    if group.len() > 2 {
         order.sort_unstable_by_key(|&i| {
             let detour = &group[i];
             (Reverse(detour.parent.1 - detour.top_child().1), i)
