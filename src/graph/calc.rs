@@ -127,7 +127,7 @@ fn calc_commit_positions<'a>(
     let (primary_spine, warning) = primary_branch_spine(commits, repository, primary_branch);
     let min_col = usize::from(!primary_spine.is_empty());
     let mut commit_line_state: Vec<Option<&CommitHash>> = vec![None; min_col];
-    let mut detour_columns: FxHashMap<usize, &CommitHash> = FxHashMap::default();
+    let mut detour_columns: FxHashMap<usize, &Commit> = FxHashMap::default();
     let mut first_parent_children = Vec::new();
 
     let is_first_parent_of = |parent: &CommitHash, child: &CommitHash| {
@@ -135,6 +135,15 @@ fn calc_commit_positions<'a>(
             .commit(child)
             .and_then(|child| child.parent_commit_hashes.first())
             == Some(parent)
+    };
+
+    let has_merged_tip = |merge: &Commit| {
+        let Some(tip) = merge.parent_commit_hashes.get(1) else {
+            return false;
+        };
+        repository.commit(tip).is_some()
+            && !primary_spine.contains(tip)
+            && matches!(repository.children_hash(tip), [child] if child == &merge.commit_hash)
     };
 
     for (pos_y, commit) in commits.iter().enumerate() {
@@ -176,21 +185,25 @@ fn calc_commit_positions<'a>(
         };
 
         // Stop protecting a detour once it reaches its parent or a tip takes its column.
-        detour_columns.retain(|&x, parent| *parent != hash && commit_line_state[x].is_none());
+        detour_columns
+            .retain(|&x, parent| &parent.commit_hash != hash && commit_line_state[x].is_none());
 
         // Reserve a vacant column where a merged branch first appears on screen.
         // Allocate new columns only at the tip to preserve the order of parallel branches.
         for parent in commit.parent_commit_hashes.iter().skip(1) {
+            let Some(parent_commit) = repository.commit(parent) else {
+                continue;
+            };
             let children = repository.children_hash(parent);
-            if repository.commit(parent).is_none()
-                || children
-                    .iter()
-                    .any(|child| commit_pos_map.contains_key(child))
+            if children
+                .iter()
+                .any(|child| commit_pos_map.contains_key(child))
             {
                 continue;
             }
-            let mut vacant = (min_col..commit_line_state.len())
-                .filter(|x| commit_line_state[*x].is_none() && !detour_columns.contains_key(x));
+            let mut vacant =
+                (min_col..commit_line_state.len()).filter(|&x| commit_line_state[x].is_none());
+            let mut clear = vacant.clone().filter(|x| !detour_columns.contains_key(x));
             if children
                 .iter()
                 .any(|child| is_first_parent_of(parent, child))
@@ -198,15 +211,15 @@ fn calc_commit_positions<'a>(
                 // A first-parent child between this merge and its parent can
                 // force a detour. Keep the rightmost vacancy clear so other
                 // branches can still take the leftmost columns.
-                if let Some(x) = vacant.next_back() {
-                    detour_columns.insert(x, parent);
+                if let Some(x) = clear.next_back() {
+                    detour_columns.insert(x, parent_commit);
                 }
             } else if !primary_spine.contains(parent) {
-                // A direct merge takes precedence if no other column is free.
-                if let Some(x) = vacant
-                    .next()
-                    .or_else(|| first_vacant_line(&commit_line_state, min_col))
-                {
+                // A sync that ends at another merge can hand its column to
+                // that merge's tip. Keep it clear across intervening merges.
+                let can_reuse =
+                    |x: &usize| !detour_columns.get(x).copied().is_some_and(has_merged_tip);
+                if let Some(x) = clear.next().or_else(|| vacant.find(can_reuse)) {
                     commit_line_state[x] = Some(parent);
                 }
             }
