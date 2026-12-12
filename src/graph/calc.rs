@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::git::{Commit, CommitHash, Ref, Repository};
@@ -262,6 +264,18 @@ impl<'a> WrappedEdge<'a> {
     }
 }
 
+struct MergeDetour {
+    parent: (usize, usize),
+    children: Vec<(usize, usize)>,
+}
+
+impl MergeDetour {
+    // A column that works for the longest connection also works for all shorter ones.
+    fn top_child(&self) -> (usize, usize) {
+        *self.children.iter().min_by_key(|&&(_, y)| y).unwrap()
+    }
+}
+
 fn calc_edges(
     commit_pos_map: &CommitPosMap,
     commits: &[&Commit],
@@ -307,6 +321,7 @@ fn calc_edges(
     for commit in commits {
         let hash = &commit.commit_hash;
         let (pos_x, pos_y) = commit_pos_map[hash];
+        let mut blocked_children = Vec::new();
 
         for child_hash in repository.children_hash(hash) {
             let child_pos = commit_pos_map[child_hash];
@@ -318,44 +333,48 @@ fn calc_edges(
             if occupied_columns(commit_pos_map, commits, &edges, pos_y, child_pos.1)
                 .any(|x| x == pos_x)
             {
-                detours.push(((pos_x, pos_y), child_pos));
+                blocked_children.push(child_pos);
             } else {
                 draw_connection(&mut edges, (pos_x, pos_y), child_pos, pos_x, pos_x, hash);
             }
         }
+        if !blocked_children.is_empty() {
+            detours.push(MergeDetour {
+                parent: (pos_x, pos_y),
+                children: blocked_children,
+            });
+        }
     }
 
-    for (parent_pos, child_pos) in detours {
-        let (pos_x, pos_y) = parent_pos;
-        let (child_pos_x, child_pos_y) = child_pos;
-
-        // Include all direct merges and any detours already drawn.
-        let mut occupied = vec![false; max_pos_x + 2];
-        for x in occupied_columns(commit_pos_map, commits, &edges, pos_y, child_pos_y) {
-            occupied[x] = true;
+    let commit_width = max_pos_x + 1;
+    let mut remaining = detours.as_slice();
+    while let Some(last) = remaining.last() {
+        // Detours are in parent row order. Walk up to find the whole group of
+        // overlapping spans so a change in routing stays local to that group.
+        let mut start = remaining.len() - 1;
+        let mut top = last.top_child().1;
+        while start > 0 && remaining[start - 1].parent.1 > top {
+            start -= 1;
+            top = top.min(remaining[start].top_child().1);
         }
+        let (rest, group) = remaining.split_at(start);
+        remaining = rest;
 
-        // Prefer an existing column, then the shortest connection on either side.
-        let line_pos_x = (0..occupied.len())
-            .filter(|&x| !occupied[x])
-            .min_by_key(|&x| {
-                (
-                    x > max_pos_x,
-                    x.abs_diff(pos_x) + x.abs_diff(child_pos_x),
-                    x,
-                )
-            })
-            .unwrap();
-
-        draw_connection(
-            &mut edges,
-            parent_pos,
-            child_pos,
-            line_pos_x,
-            pos_x,
-            &commits[pos_y].commit_hash,
-        );
-        max_pos_x = max_pos_x.max(line_pos_x);
+        let columns = detour_columns(group, commit_width, commit_pos_map, commits, &edges);
+        for (detour, line_x) in group.iter().zip(columns) {
+            let (parent_x, parent_y) = detour.parent;
+            for &child in &detour.children {
+                draw_connection(
+                    &mut edges,
+                    detour.parent,
+                    child,
+                    line_x,
+                    parent_x,
+                    &commits[parent_y].commit_hash,
+                );
+            }
+            max_pos_x = max_pos_x.max(line_x);
+        }
     }
 
     let edges: Vec<Vec<Edge>> = edges
@@ -369,6 +388,56 @@ fn calc_edges(
         .collect();
 
     (edges, max_pos_x)
+}
+
+fn detour_columns(
+    group: &[MergeDetour],
+    commit_width: usize,
+    commit_pos_map: &CommitPosMap,
+    commits: &[&Commit],
+    edges: &[Vec<WrappedEdge>],
+) -> Vec<usize> {
+    let mut occupied = Vec::new();
+    let mut assign = |detour: &MergeDetour, spans: &mut Vec<Range<usize>>| {
+        let (parent_x, parent_y) = detour.parent;
+        let (child_x, child_y) = detour.top_child();
+        occupied.clear();
+        occupied.resize(spans.len(), false);
+        for x in occupied_columns(commit_pos_map, commits, edges, parent_y, child_y) {
+            occupied[x] = true;
+        }
+
+        // In either parent row order, checking the last span in each column suffices.
+        // Spans that just meet at an endpoint can share the column.
+        let line_x = (0..spans.len())
+            .filter(|&x| !occupied[x] && (spans[x].end <= child_y || parent_y <= spans[x].start))
+            .min_by_key(|&x| (x.abs_diff(parent_x) + x.abs_diff(child_x), x))
+            .unwrap_or(spans.len());
+        if line_x == spans.len() {
+            spans.push(0..0);
+        }
+        spans[line_x] = child_y..parent_y;
+        line_x
+    };
+
+    let mut spans = vec![0..0; commit_width];
+    let columns = group.iter().map(|d| assign(d, &mut spans)).collect();
+
+    // Trying the opposite order can free a column for a more constrained detour.
+    // Keep the original order on ties.
+    if spans.len() > commit_width && group.len() > 1 {
+        let mut reverse_spans = vec![0..0; commit_width];
+        let mut reverse_columns: Vec<_> = group
+            .iter()
+            .rev()
+            .map(|d| assign(d, &mut reverse_spans))
+            .collect();
+        if reverse_spans.len() < spans.len() {
+            reverse_columns.reverse();
+            return reverse_columns;
+        }
+    }
+    columns
 }
 
 fn occupied_columns<'a>(
