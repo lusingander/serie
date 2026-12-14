@@ -27,6 +27,7 @@ The terminals on which each has been confirmed to work are listed below.
 | ----------------------------------------- | ------------------- | ---- |
 | [kitty](https://sw.kovidgoyal.net/kitty/) | ○                  |      |
 | [Ghostty](https://ghostty.org)            | ○                  |      |
+| [Rex](https://www.superlogical.com/rex)   | ○                  |      |
 
 Rendering using Unicode Placeholder is available by explicitly specifying `kitty-unicode` as `protocol` option or config.
 

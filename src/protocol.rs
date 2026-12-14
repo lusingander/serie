@@ -32,6 +32,10 @@ fn detect_kitty_graphics_protocol() -> bool {
     // https://ghostty.org/docs/help/terminfo
     || env::var("TERM").ok().is_some_and(|t| t == "xterm-ghostty")
     || env::var("GHOSTTY_RESOURCES_DIR").is_ok()
+    // rex
+    // TERM is xterm-rex only when its terminfo entry is installed
+    || env::var("TERM_PROGRAM").is_ok_and(|t| t == "rex")
+    || env::var("TERM").is_ok_and(|t| t == "xterm-rex")
 }
 
 pub fn detect_tmux() -> bool {
