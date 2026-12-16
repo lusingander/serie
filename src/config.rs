@@ -140,6 +140,8 @@ pub struct CoreOptionConfig {
 pub struct CoreGitConfig {
     #[default = false]
     pub mailmap: bool,
+    #[default = true]
+    pub simplify_stash: bool,
 }
 
 #[optional(derives = [Deserialize])]
@@ -463,7 +465,10 @@ mod tests {
                     graph_antialias: None,
                     initial_selection: None,
                 },
-                git: CoreGitConfig { mailmap: false },
+                git: CoreGitConfig {
+                    mailmap: false,
+                    simplify_stash: true,
+                },
                 search: CoreSearchConfig {
                     target: SearchTarget::All,
                     ignore_case: false,
@@ -553,6 +558,7 @@ mod tests {
             initial_selection = "head"
             [core.git]
             mailmap = true
+            simplify_stash = false
             [core.search]
             target = "author"
             ignore_case = true
@@ -599,7 +605,10 @@ mod tests {
                     graph_antialias: Some(true),
                     initial_selection: Some(InitialSelection::Head),
                 },
-                git: CoreGitConfig { mailmap: true },
+                git: CoreGitConfig {
+                    mailmap: true,
+                    simplify_stash: false,
+                },
                 search: CoreSearchConfig {
                     target: SearchTarget::Author,
                     ignore_case: true,
@@ -714,7 +723,10 @@ mod tests {
                     graph_antialias: None,
                     initial_selection: None,
                 },
-                git: CoreGitConfig { mailmap: false },
+                git: CoreGitConfig {
+                    mailmap: false,
+                    simplify_stash: true,
+                },
                 search: CoreSearchConfig {
                     target: SearchTarget::All,
                     ignore_case: false,
