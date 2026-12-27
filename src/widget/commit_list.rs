@@ -272,10 +272,10 @@ impl<'a> CommitListState<'a> {
     pub fn update_height(&mut self, height: usize) {
         self.height = height;
 
-        if self.total > self.height && self.total - self.height < self.offset {
-            let diff = self.offset - (self.total - self.height);
-            self.selected += diff;
-            self.offset -= diff;
+        let max_offset = self.total.saturating_sub(self.height);
+        if self.offset > max_offset {
+            self.selected += self.offset - max_offset;
+            self.offset = max_offset;
         }
         if self.selected >= self.height {
             let diff = self.selected - self.height + 1;
@@ -1497,6 +1497,19 @@ mod tests {
                 before[(0, 0)].set_symbol("*");
                 assert_eq!(after, before);
                 state.restore_marked_commit_hash(None);
+            }
+        });
+    }
+
+    #[test]
+    fn test_resize_to_fit_all_commits_preserves_selection() {
+        with_commit_list_state(&["first", "second"], |state| {
+            for height in [2, 3] {
+                state.update_height(1);
+                state.select_last();
+                assert_eq!(state.current_list_status(), (0, 1, 1));
+                state.update_height(height);
+                assert_eq!(state.current_list_status(), (1, 0, height));
             }
         });
     }
