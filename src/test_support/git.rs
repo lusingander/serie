@@ -96,7 +96,10 @@ impl<'a> GitRepository<'a> {
             .env("GIT_COMMITTER_EMAIL", &self.committer_email)
             .env("GIT_COMMITTER_DATE", datetime_str)
             .env("GIT_CONFIG_NOSYSTEM", "true")
-            .env("HOME", "/dev/null")
+            // Git's merge helpers need a real home directory. Keep user config out of the fixture.
+            .env("HOME", self.path)
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("GIT_CONFIG_GLOBAL")
             .output()
             .unwrap_or_else(|error| panic!("failed to execute git {}: {error}", args.join(" ")));
 
