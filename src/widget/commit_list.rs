@@ -132,12 +132,43 @@ impl SearchMatch {
 
 #[derive(Debug, Default, Clone)]
 struct SearchMatchPosition {
+    // laurier expects every matched UTF-8 byte in the original display text.
     matched_indices: Vec<usize>,
 }
 
 impl SearchMatchPosition {
     fn new(matched_indices: Vec<usize>) -> Self {
         Self { matched_indices }
+    }
+
+    fn from_char_indices(text: &str, ignore_case: bool, indices: Vec<usize>) -> Self {
+        if text.is_ascii() {
+            return Self::new(indices);
+        }
+
+        // Walk the sorted matches in search order. Lowercasing can expand a
+        // character (İ becomes i plus a combining dot) so consume all of its
+        // matches before advancing to the next original character.
+        let mut remaining = indices.as_slice();
+        let mut end = 0;
+        let mut bytes = Vec::with_capacity(indices.len());
+        for (start, ch) in text.char_indices() {
+            let Some(&next) = remaining.first() else {
+                break;
+            };
+            end += if ignore_case {
+                ch.to_lowercase().len()
+            } else {
+                1
+            };
+            if next < end {
+                bytes.extend(start..start + ch.len_utf8());
+                while remaining.first().is_some_and(|&index| index < end) {
+                    remaining = &remaining[1..];
+                }
+            }
+        }
+        Self::new(bytes)
     }
 }
 
@@ -162,25 +193,26 @@ impl SearchMatcher {
     }
 
     fn matched_position(&self, s: &str) -> Option<SearchMatchPosition> {
-        if self.fuzzy {
-            let result = if self.ignore_case {
-                FUZZY_MATCHER.fuzzy_indices(&s.to_lowercase(), &self.query)
-            } else {
-                FUZZY_MATCHER.fuzzy_indices(s, &self.query)
-            };
-            result
-                .map(|(_, indices)| indices)
-                .map(SearchMatchPosition::new)
+        let lowercase = self.ignore_case.then(|| s.to_lowercase());
+        let text = lowercase.as_deref().unwrap_or(s);
+        let indices = if self.fuzzy {
+            FUZZY_MATCHER.fuzzy_indices(text, &self.query)?.1
         } else {
-            let result = if self.ignore_case {
-                s.to_lowercase().find(&self.query)
-            } else {
-                s.find(&self.query)
-            };
-            result
-                .map(|p| (p..(p + self.query.len())).collect())
-                .map(SearchMatchPosition::new)
-        }
+            let start = text.find(&self.query)?;
+            if !self.ignore_case || s.is_ascii() {
+                return Some(SearchMatchPosition::new(
+                    (start..start + self.query.len()).collect(),
+                ));
+            }
+            // Lowercasing can change the byte offsets returned by find.
+            let first = text[..start].chars().count();
+            (first..first + self.query.chars().count()).collect()
+        };
+        Some(SearchMatchPosition::from_char_indices(
+            s,
+            self.ignore_case,
+            indices,
+        ))
     }
 }
 
@@ -1979,6 +2011,40 @@ mod tests {
                 "[subject] [case-sensitive] [substring]"
             );
         });
+    }
+
+    #[test]
+    fn test_search_highlights_original_utf8_characters() {
+        let theme = ColorTheme::default();
+        for (text, query, ignore_case, fuzzy, expected) in [
+            ("Serkan Tüysüz", "Tysz", false, true, "Tysz"),
+            ("更新📚", "更📚", false, true, "更📚"),
+            ("café", "é", false, false, "é"),
+            ("İstanbul", "is", true, true, "İs"),
+            ("İstanbul", "i", true, false, "İ"),
+            ("İstanbul", "İ", true, true, "İ"),
+            ("İstanbul", "stan", true, false, "stan"),
+            ("Köln", "kÖ", true, true, "Kö"),
+            ("Köln", "kÖ", true, false, "Kö"),
+        ] {
+            let matcher = SearchMatcher::new(query, ignore_case, fuzzy);
+            let pos = matcher.matched_position(text).unwrap();
+            let spans = highlighted_spans(
+                text.into(),
+                pos,
+                Color::Reset,
+                Modifier::empty(),
+                &theme,
+                false,
+            );
+            let matched: String = spans
+                .iter()
+                .filter(|s| s.style.bg == Some(theme.list_match_bg))
+                .map(|s| s.content.as_ref())
+                .collect();
+            assert_eq!(matched, expected, "{text:?} / {query:?}");
+            assert_eq!(Line::from(spans).to_string(), text);
+        }
     }
 
     #[test]
