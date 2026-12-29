@@ -354,6 +354,8 @@
             "height": {
               "type": "integer",
               "description": "The height of the user command area.",
+              "minimum": 1,
+              "maximum": 65535,
               "default": 20
             }
           },
