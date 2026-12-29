@@ -145,8 +145,10 @@
                 "commands": {
                   "type": "array",
                   "description": "The command and its arguments to execute.",
+                  "minItems": 1,
                   "items": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1
                   }
                 },
                 "refresh": {
