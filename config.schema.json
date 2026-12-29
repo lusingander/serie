@@ -117,6 +117,8 @@
             "tab_width": {
               "type": "integer",
               "description": "The number of spaces to replace tabs in the user command output.",
+              "minimum": 0,
+              "maximum": 65535,
               "default": 4
             }
           },
