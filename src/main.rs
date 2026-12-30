@@ -19,7 +19,7 @@ mod mailmap_tests;
 #[cfg(test)]
 mod test_support;
 
-use std::{path::PathBuf, rc::Rc};
+use std::{convert::Infallible, path::PathBuf, rc::Rc, str::FromStr};
 
 use clap::{Parser, ValueEnum};
 use serde::Deserialize;
@@ -72,6 +72,17 @@ struct Args {
     /// Primary branch to keep on the leftmost column
     #[arg(short = 'b', long, value_name = "BRANCH")]
     primary_branch: Option<String>,
+
+    /// When displaying stash refs, simplify the graph
+    #[arg(long, conflicts_with = "no_simplify_stash")]
+    simplify_stash: bool,
+
+    /// When displaying stash refs, do not simplify the graph
+    #[arg(long, conflicts_with = "simplify_stash")]
+    no_simplify_stash: bool,
+
+    #[command(flatten)]
+    revision_options: Option<RevisionArgs>,
 }
 
 impl Args {
@@ -82,6 +93,127 @@ impl Args {
             false
         } else {
             configured.unwrap_or(false)
+        }
+    }
+
+    fn resolve_simplify_stashes(&self, configured: bool) -> bool {
+        if self.no_simplify_stash {
+            false
+        } else {
+            self.simplify_stash || configured
+        }
+    }
+}
+
+/// Revision selection options
+#[derive(Parser, Debug)]
+#[command(next_help_heading = "Revision selection options")]
+struct RevisionArgs {
+    /// Include all refs under `refs/head` in the selection.
+    /// If a glob pattern is used, limit to matching branches.
+    #[arg(long, value_name = "PATTERN", num_args=0..=1, default_missing_value = RefPattern::STR_ALL)]
+    branches: Vec<RefPattern>,
+
+    /// Include all refs under `refs/remotes` in the selection.
+    /// If a glob pattern is used, limit to matching remote branches.
+    #[arg(long, value_name = "PATTERN", num_args=0..=1, default_missing_value = RefPattern::STR_ALL)]
+    remotes: Vec<RefPattern>,
+
+    /// Include all refs under `refs/tags` in the selection.
+    /// If a glob pattern is used, limit to matching tags.
+    #[arg(long, value_name = "PATTERN", num_args=0..=1, default_missing_value = RefPattern::STR_ALL)]
+    tags: Vec<RefPattern>,
+
+    /// Include all refs matching the glob pattern.
+    #[arg(long, value_name = "PATTERN")]
+    glob: Vec<RefPattern>,
+
+    /// Include all refs in the selection
+    #[arg(long)]
+    all: bool,
+
+    /// Include stash refs in the selection
+    #[arg(long, conflicts_with = "no_stash")]
+    stash: bool,
+
+    /// Don't include stash refs in the selection
+    #[arg(long, conflicts_with = "stash")]
+    no_stash: bool,
+
+    /// Revision (range) to include in the log
+    #[arg(value_name = "REVISION RANGE")]
+    revision_ranges: Vec<String>,
+}
+
+impl Default for RevisionArgs {
+    fn default() -> Self {
+        Self {
+            branches: vec![RefPattern::All],
+            tags: vec![RefPattern::All],
+            remotes: vec![RefPattern::All],
+            glob: vec![],
+            revision_ranges: vec![],
+            all: false,
+            stash: true,
+            no_stash: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum RefPattern {
+    All,
+    Pattern(String),
+}
+
+impl RefPattern {
+    const STR_ALL: &str = "*";
+
+    fn merge<T: AsRef<[Self]>>(value: T) -> Option<git::RefMatch> {
+        use git::RefMatch;
+        let value = value.as_ref();
+        if value.len() < 1 {
+            return None;
+        }
+        let mut patterns = Vec::with_capacity(value.len());
+        for p in value {
+            match p {
+                RefPattern::All => return Some(RefMatch::All),
+                RefPattern::Pattern(p) => patterns.push(p.to_owned()),
+            }
+        }
+        Some(RefMatch::Glob(patterns))
+    }
+}
+
+impl FromStr for RefPattern {
+    type Err = Infallible;
+    fn from_str(s: &str) -> std::result::Result<RefPattern, Infallible> {
+        if s.is_empty() || s == Self::STR_ALL {
+            Ok(Self::All)
+        } else {
+            Ok(Self::Pattern(s.to_owned()))
+        }
+    }
+}
+
+impl From<RevisionArgs> for git::RevListOptions {
+    fn from(opts: RevisionArgs) -> Self {
+        git::RevListOptions {
+            branch_refs: RefPattern::merge(opts.branches),
+            tag_refs: RefPattern::merge(opts.tags),
+            remote_refs: RefPattern::merge(opts.remotes),
+            refs: if opts.all {
+                Some(git::RefMatch::All)
+            } else {
+                RefPattern::merge(opts.glob)
+            },
+            revisions: opts.revision_ranges.clone(),
+            stash: if opts.no_stash {
+                false
+            } else {
+                opts.stash || opts.all
+            },
         }
     }
 }
@@ -177,12 +309,11 @@ fn main() -> Result<()> {
     let (core_config, ui_config, graph_config, color_theme, keybind_patch) = config::load()?;
     let keybind = keybind::KeyBind::new(keybind_patch);
 
-    let max_count = args.max_count;
     let image_protocol = args.protocol.or(core_config.option.protocol).into();
-    let order = args.order.or(core_config.option.order).into();
     let graph_width = args.graph_width.or(core_config.option.graph_width);
     let graph_style = args.graph_style.or(core_config.option.graph_style).into();
     let graph_antialias = args.resolve_graph_antialias(core_config.option.graph_antialias);
+    let simplify_stash = args.resolve_simplify_stashes(core_config.git.simplify_stash);
     let graph_image_width_mode = graph_config.row_image_width;
     let initial_selection = args
         .initial_selection
@@ -192,6 +323,18 @@ fn main() -> Result<()> {
     let primary_branch = args.primary_branch.filter(|s| !s.is_empty());
 
     let graph_color_set = color::GraphColorSet::new(&graph_config.color);
+
+    let log_opts = git::LogOptions {
+        sort: args.order.or(core_config.option.order).into(),
+        max_count: args.max_count,
+        mailmap,
+        simplify_stash,
+        ..Default::default()
+    };
+    let list_opts: git::RevListOptions = args
+        .revision_options
+        .map(|v| v.into())
+        .unwrap_or(git::RevListOptions::all());
 
     let ctx = Rc::new(app::AppContext {
         repository_path: args.repo,
@@ -207,7 +350,7 @@ fn main() -> Result<()> {
     let mut terminal = None;
 
     let ret: Result<()> = (|| loop {
-        let repository = git::Repository::load(&ctx.repository_path, order, max_count, mailmap)?;
+        let repository = git::Repository::load(&ctx.repository_path, &log_opts, &list_opts)?;
 
         let graph = graph::calc_graph(&repository, primary_branch.as_deref());
 
