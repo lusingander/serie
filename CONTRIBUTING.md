@@ -104,10 +104,12 @@ Run [Terminal screenshots](https://github.com/lusingander/serie/actions/workflow
 | kitty | Nightly, Metal | Pinned release | kitty | `kitty-unicode` |
 | Ghostty | Stable | Ubuntu package | kitty | `kitty-unicode` |
 | Rio | Stable | Pinned X11 release | iTerm2 | |
+| iTerm2 | Stable | — | iTerm2 | |
+| Rex | Stable | — | kitty | `kitty-unicode` |
 
 Update package sources, pinned versions and checksums in [install.sh](.github/screenshots/install.sh). The [terminal settings](.github/screenshots/terminals.py) define the launch options and protocol for each session.
 
-The workflow checks that each session completes. Download the artifact for each OS and review the six screenshots per session by eye. Check that the five lanes are visible at startup, scrolling leaves no stale lines, the detail panel and help screen have no stray images, and the list returns at the same position. The final screenshot should show the original screen with `exit=0, tty=restored`.
+The workflow checks that each session completes and flags a capture if all six screenshots are identical. Download the artifact for each OS and review the images by eye. Check that the five lanes are visible at startup, scrolling leaves no stale lines, the detail panel and help screen have no stray images, and the list returns at the same position. The final screenshot should show the original screen with `exit=0, tty=restored`.
 
 ### Improving the Commit Graph
 
