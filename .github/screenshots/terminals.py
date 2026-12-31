@@ -31,10 +31,25 @@ def kitty():
     ]
 
 
+def ghostty():
+    gui = "/Applications/Ghostty.app/Contents/MacOS/ghostty" if MACOS else "ghostty"
+    return [
+        gui, "--config-default-files=false",
+        "--window-width=110", "--window-height=30",
+        "--window-save-state=never",
+        "--shell-integration=none",
+        "--auto-update=off",
+        "--quit-after-last-window-closed=true",
+        "-e",
+    ]
+
+
 CASES = {
     "wezterm": (wezterm, "auto"),
     "kitty": (kitty, "auto"),
     "kitty-unicode": (kitty, "kitty-unicode"),
+    "ghostty": (ghostty, "auto"),
+    "ghostty-unicode": (ghostty, "kitty-unicode"),
 }
 
 if __name__ == "__main__":

@@ -4,11 +4,11 @@ set -euo pipefail
 # macOS follows Homebrew. Stable kitty 0.51.1 needs accelerated OpenGL,
 # so use the Metal-enabled nightly on the hosted runner.
 if [[ "$RUNNER_OS" == macOS ]]; then
-    brew install --cask wezterm kitty@nightly
+    brew install --cask wezterm kitty@nightly ghostty
     exit 0
 fi
 
-# Linux x86_64 releases. Update each version and its SHA-256 together.
+# Ghostty follows Ubuntu. Pin the other Linux x86_64 releases with their SHA-256.
 wezterm=20240203-110809-5046fc22
 wezterm_sha256=86358dab5794a4fb63f7c91dd68d4fdc3da58faad648a58fc77d2bd51c7b0686
 kitty=0.51.1
@@ -32,4 +32,4 @@ echo "$RUNNER_TEMP/kitty/bin" >> "$GITHUB_PATH"
 
 sudo apt-get update
 sudo apt-get install -y xvfb xauth xdotool imagemagick fonts-dejavu-core \
-    libegl1 libegl-mesa0 libgl1-mesa-dri ./wezterm.deb
+    libegl1 libegl-mesa0 libgl1-mesa-dri ./wezterm.deb ghostty
