@@ -5,7 +5,7 @@ import sys
 MACOS = sys.platform == "darwin"
 
 
-def wezterm():
+def wezterm(_home):
     gui = "/Applications/WezTerm.app/Contents/MacOS/wezterm-gui" if MACOS else "wezterm-gui"
     return [
         gui, "--skip-config",
@@ -19,7 +19,7 @@ def wezterm():
     ]
 
 
-def kitty():
+def kitty(_home):
     gui = "/Applications/kitty.app/Contents/MacOS/kitty" if MACOS else "kitty"
     return [
         gui, "--config", "NONE",
@@ -31,7 +31,7 @@ def kitty():
     ]
 
 
-def ghostty():
+def ghostty(_home):
     gui = "/Applications/Ghostty.app/Contents/MacOS/ghostty" if MACOS else "ghostty"
     return [
         gui, "--config-default-files=false",
@@ -44,12 +44,21 @@ def ghostty():
     ]
 
 
+def rio(home):
+    gui = "/Applications/rio.app/Contents/MacOS/rio" if MACOS else "rio"
+    config = home / ".config/rio/config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text("[window]\ncolumns = 110\nrows = 30\n")
+    return [gui, "-e"]
+
+
 CASES = {
     "wezterm": (wezterm, "auto"),
     "kitty": (kitty, "auto"),
     "kitty-unicode": (kitty, "kitty-unicode"),
     "ghostty": (ghostty, "auto"),
     "ghostty-unicode": (ghostty, "kitty-unicode"),
+    "rio": (rio, "auto"),
 }
 
 if __name__ == "__main__":
