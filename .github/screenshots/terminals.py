@@ -104,10 +104,13 @@ def run_in_rex(app, env, driver):
         )
         if sessions.returncode == 0 and sessions.stdout.strip():
             session, = sessions.stdout.splitlines()
+            # Let the client select its initial tab before creating ours.
+            time.sleep(1)
             subprocess.run([
-                *cli, "run", "-s", session, "--shell=none",
+                *cli, "run", "-s", session, "--label", "serie", "--shell=none",
                 "--env", "SERIE_CONFIG_FILE", "--env", "TZ", "--", *driver,
             ], env=env, check=True, timeout=10)
+            subprocess.run([*cli, "focus", "-s", session, "serie"], env=env, check=True, timeout=5)
             return
         error = sessions.stderr.strip()
         time.sleep(0.5)
