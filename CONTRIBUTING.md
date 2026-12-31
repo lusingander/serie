@@ -96,9 +96,16 @@ If a check cannot be run in your environment, explain that in the pull request.
 
 ### Checking Terminal Rendering
 
-Run [Terminal screenshots](https://github.com/lusingander/serie/actions/workflows/terminal-screenshots.yml) manually to inspect Serie in WezTerm and kitty on macOS and Linux. Both terminals use automatic protocol detection. A separate kitty session uses `--protocol kitty-unicode`.
+Run [Terminal screenshots](https://github.com/lusingander/serie/actions/workflows/terminal-screenshots.yml) manually to inspect Serie on macOS and Linux. The job summary and session logs show the installed versions.
 
-The macOS runner uses WezTerm's WebGPU renderer and a nightly build of kitty with Metal support. The Linux runner uses software rendering under Xvfb. Check the terminal versions in the session logs when reporting results.
+| Terminal | macOS (Homebrew) | Linux (Xvfb) | Automatic protocol | Additional session |
+| --- | --- | --- | --- | --- |
+| WezTerm | Stable, WebGPU | Pinned release | iTerm2 | |
+| kitty | Nightly, Metal | Pinned release | kitty | `kitty-unicode` |
+| Ghostty | Stable | Ubuntu package | kitty | `kitty-unicode` |
+| Rio | Stable | Pinned X11 release | iTerm2 | |
+
+Update package sources, pinned versions and checksums in [install.sh](.github/screenshots/install.sh). The [terminal settings](.github/screenshots/terminals.py) define the launch options and protocol for each session.
 
 The workflow checks that each session completes. Download the artifact for each OS and review the six screenshots per session by eye. Check that the five lanes are visible at startup, scrolling leaves no stale lines, the detail panel and help screen have no stray images, and the list returns at the same position. The final screenshot should show the original screen with `exit=0, tty=restored`.
 
