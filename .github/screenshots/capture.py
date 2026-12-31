@@ -69,17 +69,17 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         launch, protocol = CASES[args.case]
-        command = launch(directory)
+        driver = [
+            sys.executable, HERE / "drive.py", directory,
+            Path("target/debug/serie").resolve(), "-C", args.repository.resolve(), "-p", protocol,
+        ]
+        command = launch(directory, driver)
         version = terminal_version(command[0])
         print(version, flush=True)
         if summary := os.getenv("GITHUB_STEP_SUMMARY"):
             with open(summary, "a") as f:
                 f.write(f"| {args.case} | {version} | `{protocol}` |\n")
 
-        command.extend([
-            sys.executable, HERE / "drive.py", directory,
-            Path("target/debug/serie").resolve(), "-C", args.repository.resolve(), "-p", protocol,
-        ])
         env = dict(
             os.environ, HOME=tmp, XDG_CONFIG_HOME=directory / ".config",
             SERIE_CONFIG_FILE="/dev/null", TZ="UTC",

@@ -1,5 +1,8 @@
 """Terminal launch options for the screenshot workflow."""
 
+from pathlib import Path
+import plistlib
+import shlex
 import subprocess
 import sys
 
@@ -7,6 +10,11 @@ MACOS = sys.platform == "darwin"
 
 
 def terminal_version(executable):
+    if executable.endswith(("/iTerm2", "/Rex")):
+        with (Path(executable).parents[1] / "Info.plist").open("rb") as f:
+            info = plistlib.load(f)
+        return f"{Path(executable).name} {info['CFBundleShortVersionString']} ({info['CFBundleVersion']})"
+
     binary = executable.removesuffix("-gui")
     version = subprocess.check_output([binary, "--version"], text=True, timeout=10).splitlines()[0]
     if not MACOS and binary == "ghostty":
@@ -16,7 +24,7 @@ def terminal_version(executable):
     return version
 
 
-def wezterm(_home):
+def wezterm(_home, driver):
     gui = "/Applications/WezTerm.app/Contents/MacOS/wezterm-gui" if MACOS else "wezterm-gui"
     return [
         gui, "--skip-config",
@@ -26,11 +34,11 @@ def wezterm(_home):
         "--config", "initial_rows=30",
         "--config", "check_for_updates=false",
         "--config", "quit_when_all_windows_are_closed=true",
-        "start", "--always-new-process", "--",
+        "start", "--always-new-process", "--", *driver,
     ]
 
 
-def kitty(_home):
+def kitty(_home, driver):
     gui = "/Applications/kitty.app/Contents/MacOS/kitty" if MACOS else "kitty"
     return [
         gui, "--config", "NONE",
@@ -38,11 +46,11 @@ def kitty(_home):
         "-o", "initial_window_width=110c",
         "-o", "initial_window_height=30c",
         "-o", "macos_quit_when_last_window_closed=yes",
-        "-o", "update_check_interval=0",
+        "-o", "update_check_interval=0", *driver,
     ]
 
 
-def ghostty(_home):
+def ghostty(_home, driver):
     gui = "/Applications/Ghostty.app/Contents/MacOS/ghostty" if MACOS else "ghostty"
     return [
         gui, "--config-default-files=false",
@@ -51,16 +59,26 @@ def ghostty(_home):
         "--shell-integration=none",
         "--auto-update=off",
         "--quit-after-last-window-closed=true",
-        "-e",
+        "-e", *driver,
     ]
 
 
-def rio(home):
+def rio(home, driver):
     gui = "/Applications/rio.app/Contents/MacOS/rio" if MACOS else "rio"
     config = home / ".config/rio/config.toml"
     config.parent.mkdir(parents=True)
     config.write_text("[window]\ncolumns = 110\nrows = 30\n")
-    return [gui, "-e"]
+    return [gui, "-e", *driver]
+
+
+def iterm2(_home, driver):
+    # iTerm2 passes --command to the login shell as a single command string.
+    return [
+        "/Applications/iTerm.app/Contents/MacOS/iTerm2",
+        "-SUEnableAutomaticChecks", "NO",
+        "-QuitWhenAllWindowsClosed", "YES",
+        "--command=" + shlex.join(map(str, driver)),
+    ]
 
 
 CASES = {
@@ -71,6 +89,9 @@ CASES = {
     "ghostty-unicode": (ghostty, "kitty-unicode"),
     "rio": (rio, "auto"),
 }
+
+if MACOS:
+    CASES["iterm2"] = (iterm2, "auto")
 
 if __name__ == "__main__":
     print(*CASES)
