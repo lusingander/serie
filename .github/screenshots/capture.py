@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 
-from terminals import CASES, MACOS
+from terminals import CASES, MACOS, terminal_version
 
 HERE = Path(__file__).resolve().parent
 
@@ -70,8 +70,7 @@ def main():
         directory = Path(tmp)
         launch, protocol = CASES[args.case]
         command = launch(directory)
-        binary = command[0].removesuffix("-gui")
-        version = subprocess.check_output([binary, "--version"], text=True, timeout=10).splitlines()[0]
+        version = terminal_version(command[0])
         print(version, flush=True)
         if summary := os.getenv("GITHUB_STEP_SUMMARY"):
             with open(summary, "a") as f:
@@ -81,8 +80,10 @@ def main():
             sys.executable, HERE / "drive.py", directory,
             Path("target/debug/serie").resolve(), "-C", args.repository.resolve(), "-p", protocol,
         ])
-        env = dict(os.environ, HOME=tmp, XDG_CONFIG_HOME=directory / ".config",
-                   SERIE_CONFIG_FILE="/dev/null", TZ="UTC")
+        env = dict(
+            os.environ, HOME=tmp, XDG_CONFIG_HOME=directory / ".config",
+            SERIE_CONFIG_FILE="/dev/null", TZ="UTC",
+        )
         with subprocess.Popen(command, env=env) as app:
             try:
                 capture(app, directory, args.output)

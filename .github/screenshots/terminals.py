@@ -1,8 +1,19 @@
 """Terminal launch options for the screenshot workflow."""
 
+import subprocess
 import sys
 
 MACOS = sys.platform == "darwin"
+
+
+def terminal_version(executable):
+    binary = executable.removesuffix("-gui")
+    version = subprocess.check_output([binary, "--version"], text=True, timeout=10).splitlines()[0]
+    if not MACOS and binary == "ghostty":
+        # The Ubuntu build reports a placeholder revision such as 1.3.0-dev+0000000.
+        package = subprocess.check_output(["dpkg-query", "-W", "-f=${Version}", "ghostty"], text=True)
+        version += f" (Ubuntu {package})"
+    return version
 
 
 def wezterm(_home):
