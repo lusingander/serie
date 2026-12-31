@@ -33,6 +33,7 @@ def capture_window(window, path):
 
 def capture(app, directory, output):
     window = None
+    frames = []
     for name in ("01-start", "02-scroll", "03-detail", "04-help", "05-back", "06-exit", "done"):
         marker = directory / name
         deadline = time.monotonic() + 45
@@ -55,8 +56,13 @@ def capture(app, directory, output):
                 lookup = ["xdotool", "search", "--onlyvisible", "--pid", str(app.pid)]
             window = subprocess.check_output(lookup, text=True, timeout=20).splitlines()[0]
         capture_window(window, path)
+        frames.append(path)
         print(f"Saved {path} ({path.stat().st_size} bytes)", flush=True)
         marker.unlink()
+
+    # A background tab can run the whole script while the GUI shows an idle shell.
+    if len({path.read_bytes() for path in frames}) == 1:
+        raise RuntimeError("All screenshots are identical. Check the selected window and tab.")
 
 
 def main():
@@ -96,13 +102,6 @@ def main():
                 # Rex keeps its workspace open after the driver exits.
                 if launch is not rex and app.wait(timeout=10):
                     raise RuntimeError(f"Terminal exited with status {app.returncode}")
-            except Exception:
-                if app.poll() is None and not (args.output / "01-start.png").exists():
-                    lookup = ["swift", HERE / "window.swift", str(app.pid)]
-                    found = subprocess.run(lookup, capture_output=True, text=True, timeout=20)
-                    if found.stdout.strip():
-                        capture_window(found.stdout.strip(), args.output / "startup.png")
-                raise
             finally:
                 if app.poll() is None:
                     app.terminate()
