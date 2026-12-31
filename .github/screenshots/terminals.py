@@ -77,6 +77,7 @@ def iterm2(_home, driver):
     return [
         "/Applications/iTerm.app/Contents/MacOS/iTerm2",
         "-SUEnableAutomaticChecks", "NO",
+        "-OpenNoWindowsAtStartup", "YES",
         "-QuitWhenAllWindowsClosed", "YES",
         # iTerm2 shares this prompt for inline display and downloads. Answer Yes
         # just for the process displaying the generated fixture, without defaults write.
