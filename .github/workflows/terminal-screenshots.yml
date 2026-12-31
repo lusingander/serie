@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-26-intel]
+        os: [ubuntu-26.04, macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -24,7 +24,7 @@ jobs:
       - name: Build Serie
         run: cargo build --locked
       - name: Install terminals
-        run: brew install --cask iterm2 rex-app
+        run: bash .github/screenshots/install.sh
       - name: Create sample Git repository
         id: fixture
         run: bash .github/screenshots/fixture.sh "$RUNNER_TEMP/history"
@@ -42,7 +42,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
           result=0
-          sessions="iterm2 rex rex-unicode"
+          sessions=$(python3 .github/screenshots/terminals.py)
           for terminal in $sessions; do
             echo "::group::$terminal"
             "${launch[@]}" python3 .github/screenshots/capture.py "$terminal" \
