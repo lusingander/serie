@@ -18,7 +18,7 @@ def terminal_command(terminal):
         return [
             gui, "--skip-config",
             # The macOS runner has no accelerated OpenGL pixel format.
-            "--config", "front_end=WebGpu" if MACOS else "front_end=OpenGL",
+            "--config", 'front_end="WebGpu"' if MACOS else 'front_end="OpenGL"',
             "--config", "initial_cols=110",
             "--config", "initial_rows=30",
             "--config", "check_for_updates=false",
