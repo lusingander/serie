@@ -16,14 +16,14 @@ def write(fd, data):
         data = data[os.write(fd, data):]
 
 
-def redraw(master, key=b"", *, until=b"", pause=0.2):
+def redraw(master, key=b"", *, until=None, pause=0.2):
     """Wait for output to settle, forwarding terminal replies such as cursor position."""
     write(master, key)
     output = bytearray()
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         ready, _, _ = select.select([master, 0], [], [], pause)
-        if not ready and output and until in output:
+        if not ready and output and (until is None or until(output)):
             return output
         if 0 in ready:
             write(master, os.read(0, 4096))
@@ -36,7 +36,7 @@ def redraw(master, key=b"", *, until=b"", pause=0.2):
                     raise
                 data = b""
             if not data:
-                if until and until in output:
+                if until and until(output):
                     return output
                 raise RuntimeError(f"Unexpected PTY closure: {output[-200:]!r}")
             write(1, data)
@@ -77,7 +77,10 @@ def drive(directory, command):
     saved = termios.tcgetattr(0)
     try:
         tty.setraw(0)
-        first = redraw(master, until=b"\x1b[?1049h")
+        # A slow first render may pause after entering the alternate screen.
+        first = redraw(master, until=lambda data: b"\x1b[?1049h" in data and (
+            b"\x1b]1337;File=" in data or b"\x1b_Ga=T" in data
+        ))
         print("Inline images:", first.count(b"\x1b]1337;File="))
         print("Kitty images:", first.count(b"\x1b_Ga=T"))
         print("Unicode placeholders:", first.count(chr(0x10EEEE).encode()))
@@ -95,7 +98,7 @@ def drive(directory, command):
         redraw(master, b"?")
         capture(directory, "05-back")
 
-        last = redraw(master, b"q", until=b"After running Serie")
+        last = redraw(master, b"q", until=lambda data: b"After running Serie" in data)
         capture(directory, "06-exit")
         _, status = os.waitpid(pid, 0)
         if status or b"\x1b[?1049l" not in last or b"exit=0, tty=restored" not in last:
