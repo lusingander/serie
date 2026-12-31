@@ -84,6 +84,10 @@ def main():
             os.environ, HOME=tmp, XDG_CONFIG_HOME=directory / ".config",
             SERIE_CONFIG_FILE="/dev/null", TZ="UTC",
         )
+        if launch is rex:
+            # The default socket under ~/Library/Application Support exceeds
+            # the 103-byte macOS limit with the runner's temporary home.
+            env["REX_RUNTIME_DIR"] = tmp
         with subprocess.Popen(command, env=env) as app:
             try:
                 if launch is rex:

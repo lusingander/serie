@@ -108,7 +108,9 @@ def run_in_rex(app, env, driver):
             ], env=env, check=True, timeout=10)
             return
         time.sleep(0.5)
-    raise RuntimeError("The Rex GUI did not connect to its server")
+    if app.poll() is not None:
+        raise RuntimeError(f"Rex exited with status {app.returncode} before connecting")
+    raise RuntimeError(f"The Rex GUI did not connect to its server: {clients.stderr.strip()}")
 
 
 CASES = {
