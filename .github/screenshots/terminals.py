@@ -78,6 +78,10 @@ def iterm2(_home, driver):
         "/Applications/iTerm.app/Contents/MacOS/iTerm2",
         "-SUEnableAutomaticChecks", "NO",
         "-QuitWhenAllWindowsClosed", "YES",
+        # iTerm2 shares this prompt for inline display and downloads. Answer Yes
+        # just for the process displaying the generated fixture, without defaults write.
+        "-NoSyncSuppressDownloadConfirmation", "YES",
+        "-NoSyncSuppressDownloadConfirmation_selection", "0",
         "--command=" + shlex.join(map(str, driver)),
     ]
 
