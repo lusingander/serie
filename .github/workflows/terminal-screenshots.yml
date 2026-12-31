@@ -2,6 +2,8 @@ name: Terminal screenshots
 
 on:
   workflow_dispatch:
+  push:
+    branches: [terminal-screenshots]
 
 permissions:
   contents: read
