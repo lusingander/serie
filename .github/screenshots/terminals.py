@@ -14,7 +14,10 @@ def terminal_version(executable):
     if executable.endswith(("/iTerm2", "/Rex")):
         with (Path(executable).parents[1] / "Info.plist").open("rb") as f:
             info = plistlib.load(f)
-        return f"{Path(executable).name} {info['CFBundleShortVersionString']} ({info['CFBundleVersion']})"
+        version = info["CFBundleShortVersionString"]
+        build = info["CFBundleVersion"]
+        suffix = f" ({build})" if build != version else ""
+        return f"{Path(executable).name} {version}{suffix}"
 
     binary = executable.removesuffix("-gui")
     version = subprocess.check_output([binary, "--version"], text=True, timeout=10).splitlines()[0]

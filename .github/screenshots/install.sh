@@ -4,6 +4,8 @@ set -euo pipefail
 # macOS follows Homebrew. Stable kitty 0.51.1 needs accelerated OpenGL,
 # so use the Metal-enabled nightly on the hosted runner.
 if [[ "$RUNNER_OS" == macOS ]]; then
+    # A stale cask can cause Rex to update between its two sessions.
+    brew update --quiet
     brew install --cask wezterm kitty@nightly ghostty rio iterm2 rex-app
     exit 0
 fi
