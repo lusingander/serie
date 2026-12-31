@@ -56,6 +56,9 @@ def capture(directory, name):
 
 
 def drive(directory, command):
+    # Give the GUI time to map its window and apply the initial resize before
+    # Serie sends any images. Resizing afterwards can discard their placements.
+    time.sleep(1.5)
     rows, cols = termios.tcgetwinsize(0)
     print(f"{cols}x{rows} TERM={os.getenv('TERM')} TERM_PROGRAM={os.getenv('TERM_PROGRAM')}")
     pid, master = pty.fork()
