@@ -2,6 +2,8 @@ name: Terminal screenshots
 
 on:
   workflow_dispatch:
+  push:
+    branches: [terminal-screenshots]
 
 permissions:
   contents: read
@@ -11,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, macos-26]
+        os: [macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -40,7 +42,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
           result=0
-          sessions=$(python3 .github/screenshots/terminals.py)
+          sessions="iterm2 rex rex-unicode"
           for terminal in $sessions; do
             echo "::group::$terminal"
             "${launch[@]}" python3 .github/screenshots/capture.py "$terminal" \

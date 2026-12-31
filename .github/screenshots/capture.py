@@ -92,6 +92,13 @@ def main():
                 # Rex keeps its workspace open after the driver exits.
                 if launch is not rex and app.wait(timeout=10):
                     raise RuntimeError(f"Terminal exited with status {app.returncode}")
+            except Exception:
+                if app.poll() is None and not (args.output / "01-start.png").exists():
+                    lookup = ["swift", HERE / "window.swift", str(app.pid)]
+                    found = subprocess.run(lookup, capture_output=True, text=True, timeout=20)
+                    if found.stdout.strip():
+                        capture_window(found.stdout.strip(), args.output / "startup.png")
+                raise
             finally:
                 if app.poll() is None:
                     app.terminate()
