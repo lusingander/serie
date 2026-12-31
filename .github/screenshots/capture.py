@@ -36,6 +36,24 @@ def terminal_command(terminal):
     ]
 
 
+def capture_window(window, path):
+    if MACOS:
+        subprocess.run(["screencapture", "-x", "-o", f"-l{window}", path], check=True, timeout=10)
+        return
+
+    # Under Xvfb a mapped window can still be a solid color before its first frame.
+    # Retry reading the window without sending any additional input to Serie.
+    for attempt in range(4):
+        if attempt:
+            print(f"Empty frame for {path}, retrying", flush=True)
+            time.sleep(1)
+        subprocess.run(["import", "-window", window, path], check=True, timeout=10)
+        colors = subprocess.check_output(["identify", "-format", "%k", path], timeout=5)
+        if int(colors) > 1:
+            return
+    raise RuntimeError(f"Empty terminal screenshot: {path}")
+
+
 def capture(app, directory, output):
     window = None
     for name in ("01-start", "02-scroll", "03-detail", "04-help", "05-back", "06-exit", "done"):
@@ -59,11 +77,7 @@ def capture(app, directory, output):
             else:
                 lookup = ["xdotool", "search", "--onlyvisible", "--pid", str(app.pid)]
             window = subprocess.check_output(lookup, text=True, timeout=20).splitlines()[0]
-        if MACOS:
-            command = ["screencapture", "-x", "-o", f"-l{window}", path]
-        else:
-            command = ["import", "-window", window, path]
-        subprocess.run(command, check=True, timeout=10)
+        capture_window(window, path)
         print(f"Saved {path} ({path.stat().st_size} bytes)", flush=True)
         marker.unlink()
 
