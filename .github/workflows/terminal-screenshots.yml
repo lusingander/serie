@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26]
+        os: [macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -24,7 +24,7 @@ jobs:
       - name: Build Serie
         run: cargo build --locked
       - name: Install terminals
-        run: bash .github/screenshots/install.sh
+        run: brew install --cask iterm2 rex-app
       - name: Create sample Git repository
         id: fixture
         run: bash .github/screenshots/fixture.sh "$RUNNER_TEMP/history"
