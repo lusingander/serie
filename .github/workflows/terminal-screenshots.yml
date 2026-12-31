@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, macos-26]
+        os: [ubuntu-26.04, macos-15, macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -35,7 +35,9 @@ jobs:
             fonts-dejavu-core kitty "$RUNNER_TEMP/wezterm.deb"
       - name: Install terminals on macOS
         if: runner.os == 'macOS'
-        run: brew install --cask wezterm kitty
+        run: |
+          system_profiler SPDisplaysDataType
+          brew install --cask wezterm ${{ matrix.os == 'macos-26' && 'kitty@nightly' || 'kitty' }}
       - name: Create sample Git repository
         id: fixture
         run: bash .github/screenshots/fixture.sh "$RUNNER_TEMP/history"
