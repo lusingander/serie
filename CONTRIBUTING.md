@@ -94,6 +94,14 @@ cargo test
 
 If a check cannot be run in your environment, explain that in the pull request.
 
+### Checking Terminal Rendering
+
+Run [Terminal screenshots](https://github.com/lusingander/serie/actions/workflows/terminal-screenshots.yml) manually to inspect Serie in WezTerm and kitty on macOS and Linux. Both terminals use automatic protocol detection. A separate kitty session uses `--protocol kitty-unicode`.
+
+The macOS runner uses WezTerm's WebGPU renderer and a nightly build of kitty with Metal support. The Linux runner uses software rendering under Xvfb. Check the terminal versions in the session logs when reporting results.
+
+The workflow checks that each session completes. Download the artifact for each OS and review the six screenshots per session by eye. Check that the five lanes are visible at startup, scrolling leaves no stale lines, the detail panel and help screen have no stray images, and the list returns at the same position. The final screenshot should show the original screen with `exit=0, tty=restored`.
+
 ### Improving the Commit Graph
 
 Improvements to the commit graph are welcome.
