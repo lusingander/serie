@@ -8,32 +8,9 @@ import sys
 import tempfile
 import time
 
+from terminals import CASES, MACOS
+
 HERE = Path(__file__).resolve().parent
-MACOS = sys.platform == "darwin"
-
-
-def terminal_command(terminal):
-    if terminal == "wezterm":
-        gui = "/Applications/WezTerm.app/Contents/MacOS/wezterm-gui" if MACOS else "wezterm-gui"
-        return [
-            gui, "--skip-config",
-            # The macOS runner has no accelerated OpenGL pixel format.
-            "--config", 'front_end="WebGpu"' if MACOS else 'front_end="OpenGL"',
-            "--config", "initial_cols=110",
-            "--config", "initial_rows=30",
-            "--config", "check_for_updates=false",
-            "--config", "quit_when_all_windows_are_closed=true",
-            "start", "--always-new-process", "--",
-        ]
-    gui = "/Applications/kitty.app/Contents/MacOS/kitty" if MACOS else "kitty"
-    return [
-        gui, "--config", "NONE",
-        "-o", "remember_window_size=no",
-        "-o", "initial_window_width=110c",
-        "-o", "initial_window_height=30c",
-        "-o", "macos_quit_when_last_window_closed=yes",
-        "-o", "update_check_interval=0",
-    ]
 
 
 def capture_window(window, path):
@@ -84,15 +61,20 @@ def capture(app, directory, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case", choices=["wezterm", "kitty", "kitty-unicode"])
+    parser.add_argument("case", choices=CASES)
     parser.add_argument("repository", type=Path)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    protocol = "kitty-unicode" if args.case == "kitty-unicode" else "auto"
-    command = terminal_command(args.case)
-    version = subprocess.check_output([command[0].removesuffix("-gui"), "--version"], text=True)
-    print(version.strip(), flush=True)
+    launch, protocol = CASES[args.case]
+    command = launch()
+    binary = command[0].removesuffix("-gui")
+    version = subprocess.check_output([binary, "--version"], text=True, timeout=10).splitlines()[0]
+    print(version, flush=True)
+    if summary := os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a") as f:
+            f.write(f"| {args.case} | {version} | `{protocol}` |\n")
+
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         command.extend([
@@ -111,7 +93,7 @@ def main():
                 log = directory / "session.log"
                 if log.exists():
                     print(log.read_text())
-                    (args.output / "session.log").write_text(version + log.read_text())
+                    (args.output / "session.log").write_text(version + "\n" + log.read_text())
 
 
 if __name__ == "__main__":

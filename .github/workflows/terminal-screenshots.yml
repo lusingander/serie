@@ -33,8 +33,15 @@ jobs:
             export LIBGL_ALWAYS_SOFTWARE=true
             launch=(xvfb-run -a -s "-screen 0 1600x1000x24")
           fi
+          {
+            echo "### $RUNNER_OS terminal versions"
+            echo "| Session | Installed version | Serie protocol option |"
+            echo "| --- | --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
           result=0
-          for terminal in wezterm kitty kitty-unicode; do
+          sessions=$(python3 .github/screenshots/terminals.py)
+          for terminal in $sessions; do
             echo "::group::$terminal"
             "${launch[@]}" python3 .github/screenshots/capture.py "$terminal" \
               "$RUNNER_TEMP/history" "out/screenshots/$terminal" || result=1
