@@ -22,6 +22,10 @@ workflows:
         - 'actions/upload-artifact@v7.0.1'
         - 'houseabsolute/actions-rust-cross@v1.0.8'
         - 'softprops/action-gh-release@v3.0.3'
+    '.github/workflows/terminal-screenshots.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/upload-artifact@v7.0.1'
+        - 'swatinem/rust-cache@v2.9.2'
     '.github/workflows/verify-lockfile.yml':
         - 'actions/checkout@v7.0.1'
 dependencies:

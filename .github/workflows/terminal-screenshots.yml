@@ -1,0 +1,63 @@
+name: Terminal screenshots
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [terminal-screenshots]
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2.9.2
+      - name: Build Serie
+        run: cargo build --locked
+      - name: Install terminals on Linux
+        if: runner.os == 'Linux'
+        run: |
+          version=20240203-110809-5046fc22
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/wezterm.deb" \
+            "https://github.com/wezterm/wezterm/releases/download/$version/wezterm-$version.Ubuntu22.04.deb"
+          echo "86358dab5794a4fb63f7c91dd68d4fdc3da58faad648a58fc77d2bd51c7b0686  $RUNNER_TEMP/wezterm.deb" | sha256sum -c
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xdotool imagemagick libgl1-mesa-dri \
+            fonts-dejavu-core kitty "$RUNNER_TEMP/wezterm.deb"
+      - name: Install terminals on macOS
+        if: runner.os == 'macOS'
+        run: brew install --cask wezterm kitty
+      - name: Create sample Git repository
+        id: fixture
+        run: bash .github/screenshots/fixture.sh "$RUNNER_TEMP/history"
+      - name: Capture terminal windows
+        run: |
+          launch=()
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            export LIBGL_ALWAYS_SOFTWARE=true
+            launch=(xvfb-run -a -s "-screen 0 1600x1000x24")
+          fi
+          result=0
+          for terminal in wezterm kitty kitty-unicode; do
+            echo "::group::$terminal"
+            "${launch[@]}" python3 .github/screenshots/capture.py "$terminal" \
+              "$RUNNER_TEMP/history" "out/screenshots/$terminal" || result=1
+            echo "::endgroup::"
+          done
+          exit "$result"
+      - name: Save screenshots and session logs
+        if: "!cancelled() && steps.fixture.outcome == 'success'"
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: screenshots-${{ matrix.os }}
+          path: out/screenshots
+          if-no-files-found: error
