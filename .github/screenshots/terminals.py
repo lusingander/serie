@@ -5,6 +5,7 @@ import plistlib
 import shlex
 import subprocess
 import sys
+import time
 
 MACOS = sys.platform == "darwin"
 
@@ -81,6 +82,31 @@ def iterm2(_home, driver):
     ]
 
 
+def rex(_home, _driver):
+    return ["/Applications/Rex.app/Contents/MacOS/Rex", "-SUEnableAutomaticChecks", "NO"]
+
+
+def run_in_rex(app, env, driver):
+    # The GUI attaches to its local server. Wait for that client before opening
+    # the driver's tab so the initial terminal size belongs to a visible window.
+    cli = ["rex", "--autostart=false", "--timeout", "2s"]
+    deadline = time.monotonic() + 30
+    while app.poll() is None and time.monotonic() < deadline:
+        clients = subprocess.run(
+            [*cli, "client", "ls", "-q", "--short=false"],
+            env=env, text=True, capture_output=True, timeout=5,
+        )
+        if clients.returncode == 0 and clients.stdout.strip():
+            client, = clients.stdout.splitlines()
+            subprocess.run([
+                *cli, "-C", client, "run", "--shell=none",
+                "--env", "SERIE_CONFIG_FILE", "--env", "TZ", "--", *driver,
+            ], env=env, check=True, timeout=10)
+            return
+        time.sleep(0.5)
+    raise RuntimeError("The Rex GUI did not connect to its server")
+
+
 CASES = {
     "wezterm": (wezterm, "auto"),
     "kitty": (kitty, "auto"),
@@ -92,6 +118,8 @@ CASES = {
 
 if MACOS:
     CASES["iterm2"] = (iterm2, "auto")
+    CASES["rex"] = (rex, "auto")
+    CASES["rex-unicode"] = (rex, "kitty-unicode")
 
 if __name__ == "__main__":
     print(*CASES)

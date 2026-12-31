@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 
-from terminals import CASES, MACOS, terminal_version
+from terminals import CASES, MACOS, rex, run_in_rex, terminal_version
 
 HERE = Path(__file__).resolve().parent
 
@@ -86,8 +86,11 @@ def main():
         )
         with subprocess.Popen(command, env=env) as app:
             try:
+                if launch is rex:
+                    run_in_rex(app, env, driver)
                 capture(app, directory, args.output)
-                if app.wait(timeout=10):
+                # Rex keeps its workspace open after the driver exits.
+                if launch is not rex and app.wait(timeout=10):
                     raise RuntimeError(f"Terminal exited with status {app.returncode}")
             finally:
                 if app.poll() is None:
