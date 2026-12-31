@@ -107,19 +107,33 @@ def run_in_rex(app, env, driver):
         )
         if sessions.returncode == 0 and sessions.stdout.strip():
             session, = sessions.stdout.splitlines()
-            # Let the client select its initial tab before creating ours.
-            time.sleep(1)
             subprocess.run([
-                *cli, "run", "-s", session, "--label", "serie", "--shell=none",
+                *cli, "run", "-s", session, "--shell=none",
                 "--env", "SERIE_CONFIG_FILE", "--env", "TZ", "--", *driver,
             ], env=env, check=True, timeout=10)
-            subprocess.run([*cli, "focus", "-s", session, "serie"], env=env, check=True, timeout=5)
-            return
+            break
         error = sessions.stderr.strip()
         time.sleep(0.5)
-    if app.poll() is not None:
-        raise RuntimeError(f"Rex exited with status {app.returncode} before opening a session")
-    raise RuntimeError(f"No Rex session appeared: {error}")
+    else:
+        if app.poll() is not None:
+            raise RuntimeError(f"Rex exited with status {app.returncode} before opening a session")
+        raise RuntimeError(f"No Rex session appeared: {error}")
+
+    # Server focus and the tab displayed by the Mac client can differ. Select
+    # the newly appended tab in the GUI before the driver starts Serie.
+    time.sleep(0.5)
+    clients = subprocess.check_output(
+        [*cli, "client", "ls", "-s", session, "-q", "--short=false"],
+        env=env, text=True, timeout=5,
+    )
+    for client in clients.splitlines():
+        result = subprocess.run(
+            [*cli, "-C", client, "do", "client.tab.goto", "index=-1"],
+            env=env, timeout=5,
+        )
+        if result.returncode == 0:
+            return
+    raise RuntimeError("Could not select the Serie tab in the Rex GUI")
 
 
 CASES = {
