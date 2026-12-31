@@ -25,17 +25,35 @@ pub fn auto_detect() -> ImageProtocol {
 }
 
 fn detect_kitty_graphics_protocol() -> bool {
+    is_kitty_graphics_env(
+        env::var("KITTY_WINDOW_ID").is_ok(),
+        env::var("GHOSTTY_RESOURCES_DIR").is_ok(),
+        env::var("TERM").ok().as_deref(),
+        env::var("TERM_PROGRAM").ok().as_deref(),
+    )
+}
+
+fn is_kitty_graphics_env(
+    has_kitty_window_id: bool,
+    has_ghostty_resources_dir: bool,
+    term: Option<&str>,
+    term_program: Option<&str>,
+) -> bool {
     // kitty
     // https://sw.kovidgoyal.net/kitty/glossary/#envvar-KITTY_WINDOW_ID
-    env::var("KITTY_WINDOW_ID").is_ok()
+    has_kitty_window_id
     // ghostty
     // https://ghostty.org/docs/help/terminfo
-    || env::var("TERM").ok().is_some_and(|t| t == "xterm-ghostty")
-    || env::var("GHOSTTY_RESOURCES_DIR").is_ok()
+    || term == Some("xterm-ghostty")
+    || has_ghostty_resources_dir
     // rex
     // TERM is xterm-rex only when its terminfo entry is installed
-    || env::var("TERM_PROGRAM").is_ok_and(|t| t == "rex")
-    || env::var("TERM").is_ok_and(|t| t == "xterm-rex")
+    || term_program == Some("rex")
+    || term == Some("xterm-rex")
+    // witty
+    // TERM is xterm-witty when its terminfo entry is installed
+    || term_program == Some("witty")
+    || term == Some("xterm-witty")
 }
 
 pub fn detect_tmux() -> bool {
@@ -603,5 +621,38 @@ fn passthrough_escapes(tmux: bool) -> (&'static str, &'static str, &'static str)
         ("\x1bPtmux;", "\x1b\x1b", "\x1b\\")
     } else {
         ("", "\x1b", "")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_kitty_graphics_env() {
+        assert!(is_kitty_graphics_env(true, false, None, None));
+        assert!(is_kitty_graphics_env(false, true, None, None));
+        assert!(is_kitty_graphics_env(
+            false,
+            false,
+            Some("xterm-ghostty"),
+            None
+        ));
+        assert!(is_kitty_graphics_env(false, false, None, Some("rex")));
+        assert!(is_kitty_graphics_env(false, false, Some("xterm-rex"), None));
+        assert!(is_kitty_graphics_env(false, false, None, Some("witty")));
+        assert!(is_kitty_graphics_env(
+            false,
+            false,
+            Some("xterm-witty"),
+            None
+        ));
+        assert!(!is_kitty_graphics_env(
+            false,
+            false,
+            Some("xterm-256color"),
+            Some("iTerm.app")
+        ));
+        assert!(!is_kitty_graphics_env(false, false, None, None));
     }
 }
