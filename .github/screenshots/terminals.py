@@ -92,26 +92,28 @@ def rex(_home, _driver):
 
 
 def run_in_rex(app, env, driver):
-    # The GUI attaches to its local server. Wait for that client before opening
-    # the driver's tab so the initial terminal size belongs to a visible window.
+    # The GUI can connect more than once before creating its first session.
+    # A fresh runtime has no other sessions. Open a focused tab in this one.
     cli = ["rex", "--autostart=false", "--timeout", "2s"]
     deadline = time.monotonic() + 30
+    error = ""
     while app.poll() is None and time.monotonic() < deadline:
-        clients = subprocess.run(
-            [*cli, "client", "ls", "-q", "--short=false"],
+        sessions = subprocess.run(
+            [*cli, "ls", "-q", "--short=false"],
             env=env, text=True, capture_output=True, timeout=5,
         )
-        if clients.returncode == 0 and clients.stdout.strip():
-            client, = clients.stdout.splitlines()
+        if sessions.returncode == 0 and sessions.stdout.strip():
+            session, = sessions.stdout.splitlines()
             subprocess.run([
-                *cli, "-C", client, "run", "--shell=none",
+                *cli, "run", "-s", session, "--shell=none",
                 "--env", "SERIE_CONFIG_FILE", "--env", "TZ", "--", *driver,
             ], env=env, check=True, timeout=10)
             return
+        error = sessions.stderr.strip()
         time.sleep(0.5)
     if app.poll() is not None:
-        raise RuntimeError(f"Rex exited with status {app.returncode} before connecting")
-    raise RuntimeError(f"The Rex GUI did not connect to its server: {clients.stderr.strip()}")
+        raise RuntimeError(f"Rex exited with status {app.returncode} before opening a session")
+    raise RuntimeError(f"No Rex session appeared: {error}")
 
 
 CASES = {
