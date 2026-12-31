@@ -50,8 +50,8 @@ def capture(app, directory, output):
         if name == "done":
             break
 
-        # A quiet PTY does not mean the GPU has finished painting the window.
-        time.sleep(2.5 if name == "01-start" else 0.5)
+        # A quiet PTY can precede the rendering of a full screen of images.
+        time.sleep(2.5 if name in ("01-start", "05-back") else 0.5)
         path = output / f"{name}.png"
         if window is None:
             if MACOS:
