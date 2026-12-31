@@ -95,11 +95,9 @@ def rex(_home, _driver):
 
 
 def run_in_rex(app, env, driver):
-    # The GUI can connect more than once before creating its first session.
-    # A fresh runtime has no other sessions. Open a focused tab in this one.
+    # Query only the private server created for this capture.
     cli = ["rex", "--autostart=false", "--timeout", "2s"]
     deadline = time.monotonic() + 30
-    error = ""
     while app.poll() is None and time.monotonic() < deadline:
         sessions = subprocess.run(
             [*cli, "ls", "-q", "--short=false"],
@@ -107,33 +105,22 @@ def run_in_rex(app, env, driver):
         )
         if sessions.returncode == 0 and sessions.stdout.strip():
             session, = sessions.stdout.splitlines()
-            subprocess.run([
-                *cli, "run", "-s", session, "--shell=none",
-                "--env", "SERIE_CONFIG_FILE", "--env", "TZ", "--", *driver,
-            ], env=env, check=True, timeout=10)
             break
-        error = sessions.stderr.strip()
         time.sleep(0.5)
     else:
-        if app.poll() is not None:
-            raise RuntimeError(f"Rex exited with status {app.returncode} before opening a session")
-        raise RuntimeError(f"No Rex session appeared: {error}")
+        raise RuntimeError("Rex did not open its initial tab")
 
-    # Server focus and the tab displayed by the Mac client can differ. Select
-    # the newly appended tab in the GUI before the driver starts Serie.
-    time.sleep(0.5)
-    clients = subprocess.check_output(
-        [*cli, "client", "ls", "-s", session, "-q", "--short=false"],
+    # The GUI can keep showing its welcome page or shell even when the server
+    # focuses another tab. Leave only the driver's tab in this temporary session.
+    initial, = subprocess.check_output(
+        [*cli, "window", "ls", "-s", session, "-q", "--short=false"],
         env=env, text=True, timeout=5,
-    )
-    for client in clients.splitlines():
-        result = subprocess.run(
-            [*cli, "-C", client, "do", "client.tab.goto", "index=-1"],
-            env=env, timeout=5,
-        )
-        if result.returncode == 0:
-            return
-    raise RuntimeError("Could not select the Serie tab in the Rex GUI")
+    ).splitlines()
+    subprocess.run([
+        *cli, "run", "-s", session, "--shell=none", "--env", "SERIE_CONFIG_FILE", "--env", "TZ",
+        "--", *driver,
+    ], env=env, check=True, timeout=10)
+    subprocess.run([*cli, "window", "close", "-s", session, initial], env=env, check=True, timeout=5)
 
 
 CASES = {

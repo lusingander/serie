@@ -91,6 +91,7 @@ def main():
             SERIE_CONFIG_FILE="/dev/null", TZ="UTC",
         )
         if launch is rex:
+            env = {k: v for k, v in env.items() if not k.startswith("REX_")}
             # The default socket under ~/Library/Application Support exceeds
             # the 103-byte macOS limit with the runner's temporary home.
             env["REX_RUNTIME_DIR"] = tmp
